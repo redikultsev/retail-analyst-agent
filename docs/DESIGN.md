@@ -901,6 +901,8 @@ Per failure: see 5.5. The general strategies:
 | **uv** | pip, Poetry, pyenv | One tool for the whole setup: it installs the right Python version, creates the environment, resolves and installs packages 10 to 100 times faster than pip, and writes a cross-platform lock file. `uv sync` gives another machine exactly the same versions; `uv run` runs the app inside that environment without activating anything |
 | **import-linter** | Review by eye | Checks in the tests that each layer imports only what it may (3.5) |
 
+**Experience with the framework.** I build production agents with LangChain and LangGraph: tool-calling agents, an orchestrator that runs sub-agents, model fallbacks and Langfuse tracing.
+
 ## 8. Extending the system
 
 The system has to take new capabilities, such as charts, sending reports by email or searching
