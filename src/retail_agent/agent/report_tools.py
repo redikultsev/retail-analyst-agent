@@ -1,4 +1,3 @@
-import json
 import logging
 from dataclasses import asdict, dataclass
 
@@ -7,7 +6,7 @@ from langchain_core.tools import BaseTool
 from langgraph.types import interrupt
 
 from retail_agent.domain.pii import PiiMask
-from retail_agent.domain.report import Report, ReportLibrary, ReportSummary, ReportsUnavailable
+from retail_agent.domain.report import Report, ReportLibrary, ReportSummary
 
 logger = logging.getLogger(__name__)
 
@@ -102,22 +101,6 @@ def report_tools(
         return {"status": "deleted", "deleted": deleted}
 
     return [save_report, find_reports, delete_reports]
-
-
-def unavailable_reports(error: Exception, request: object) -> str | None:
-    """Turn a broken report library into a result the model can explain, not a failed turn."""
-    if not isinstance(error, ReportsUnavailable):
-        return None
-
-    logger.exception("the report library failed", exc_info=error)
-    return json.dumps(
-        {
-            "status": "unavailable",
-            "message": "Saved reports cannot be reached right now. "
-            "Tell the person and do not retry.",
-        },
-        ensure_ascii=False,
-    )
 
 
 def _summary(report: Report) -> ReportSummary:

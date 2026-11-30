@@ -25,8 +25,11 @@ def agent(model, reports) -> LangChainAgent:
 
 
 class BrokenLibrary:
+    def __init__(self, error: Exception) -> None:
+        self._error = error
+
     def add(self, *args, **kwargs):
-        raise ReportsUnavailable("the database is locked")
+        raise self._error
 
     find = delete = add
 
@@ -292,10 +295,11 @@ async def test_a_report_that_is_too_long_is_not_saved(reports) -> None:
         tool_call("delete_reports", {"ids": [1]}),
     ],
 )
-async def test_a_broken_report_library_is_told_to_the_model_not_fatal(call) -> None:
+@pytest.mark.parametrize("error", [ReportsUnavailable("the database is locked"), KeyError("id")])
+async def test_a_failing_tool_is_told_to_the_model_not_fatal(call, error) -> None:
     model = ScriptedModel([call, AIMessage("Reports are not available right now.")])
 
-    reply = await agent(model, BrokenLibrary()).reply("my reports")
+    reply = await agent(model, BrokenLibrary(error)).reply("my reports")
 
     assert reply == "Reports are not available right now."
-    assert last_tool_result(model)["status"] == "unavailable"
+    assert f"failed after 1 attempt with {type(error).__name__}" in model.seen[-1]

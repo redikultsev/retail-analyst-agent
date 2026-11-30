@@ -645,7 +645,7 @@ Built.
 | Too many model calls in one turn | The turn ends, the conversation goes on | "I reached the limit of steps for one question..." |
 | Turn takes over 15 min | The turn fails, its memory is cleared | "The answer took too long..." |
 | The person presses Ctrl+C | The chat closes | The shell prompt |
-| Report database locked or missing | The report tool returns `unavailable` to the model | "Saved reports are not available right now" |
+| Report database locked or missing, or any other tool error | `ToolRetryMiddleware` returns the error to the model as the tool's answer; the turn goes on | "Saved reports are not available right now" |
 | Langfuse down | Traces are dropped, the chat goes on | One line at the start |
 | Bad setup (no access, unknown brand) | Checked at start | A clear message and exit code 2 |
 
@@ -914,7 +914,7 @@ the guard, the limits, the confirmation and the tracing work for it without chan
 |---|---|---|---|
 | A capability | A tool: a Python function with a docstring, registered in `build_agent` (`di.py`) | The function and its per-turn limit in `max_tool_calls` | Charts, email, web search |
 | Tools owned by another team | An MCP server, loaded with LangChain's MCP adapters as ordinary tools | The server address in `build_agent` | A CRM or a ticket system |
-| A rule for every model or tool call | Middleware in `create_agent`, like `ToolErrorMiddleware` in `agent/langchain_agent.py` | One class with a `wrap_model_call` or `wrap_tool_call` hook | Quota breaker, cost meter, PII check on tool arguments |
+| A rule for every model or tool call | Middleware in `create_agent`, like `ToolRetryMiddleware` in `agent/langchain_agent.py` | One class with a `wrap_model_call` or `wrap_tool_call` hook | Quota breaker, cost meter, PII check on tool arguments |
 | A front end | The `ChatChannel` protocol (`app/chat.py`): `read`, `show`, `show_reply`, `confirm` | One adapter, like `RichTerminal` for the command line | Slack, where `confirm` becomes Approve and Cancel buttons |
 | A data source | The `QueryExecutor` port (`query/query_executor.py`) and the table rules in `domain/schema.py` | An executor adapter and the allowed tables and columns | Another BigQuery dataset |
 | A store | The `ReportLibrary` port (`domain/report.py`) | One adapter, like `ReportRepository` for SQLite | Postgres |

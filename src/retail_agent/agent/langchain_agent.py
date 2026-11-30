@@ -11,7 +11,7 @@ from langchain.agents import create_agent
 from langchain.agents.middleware import (
     ModelCallLimitMiddleware,
     ToolCallLimitMiddleware,
-    ToolErrorMiddleware,
+    ToolRetryMiddleware,
 )
 from langchain.agents.middleware.model_call_limit import ModelCallLimitExceededError
 from langchain_core.callbacks import BaseCallbackHandler
@@ -29,7 +29,6 @@ from langchain_core.tools import BaseTool
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command, Interrupt
 
-from retail_agent.agent.report_tools import unavailable_reports
 from retail_agent.domain.report import DeletionRequest, ReportSummary
 
 LIMIT_REPLY = (
@@ -79,18 +78,16 @@ class LangChainAgent:
                     ToolCallLimitMiddleware(tool_name=name, run_limit=limit)
                     for name, limit in max_tool_calls.items()
                 ),
-                ToolErrorMiddleware(unavailable_reports),
+                # A failed tool call goes back to the model as an error, so the turn goes on.
+                ToolRetryMiddleware(max_retries=0, on_failure="continue"),
             ],
         )
         self._timeout_s = timeout_s
         self._callbacks = list(callbacks)
-        self._thread = self._new_thread()
+        self._thread = self._new_conversation()
         self._waiting: DeletionRequest | None = None
 
     async def reply(self, message: str, on_draft: OnDraft | None = None) -> str | DeletionRequest:
-        if self._waiting:
-            # The last deletion request was never answered, so that turn is unfinished.
-            self._forget()
         return await self._run({"messages": [{"role": "user", "content": message}]}, on_draft)
 
     async def resume(self, agreed: bool, on_draft: OnDraft | None = None) -> str:
@@ -109,22 +106,9 @@ class LangChainAgent:
     async def _run(
         self, step: dict[str, Any] | Command[Any], on_draft: OnDraft | None
     ) -> str | DeletionRequest:
-        draft = ""
-        state: dict[str, Any] = {}
-        pauses: tuple[Interrupt, ...] = ()
         try:
             async with asyncio.timeout(self._timeout_s):
-                async for part in self._graph.astream(
-                    step, self._thread, stream_mode=["messages", "values"], version="v2"
-                ):
-                    if part["type"] == "values":
-                        state, pauses = part["data"], part["interrupts"]
-                        continue
-
-                    token, _ = part["data"]
-                    if isinstance(token, AIMessageChunk) and token.text and on_draft:
-                        draft += token.text
-                        on_draft(draft)
+                state, pauses = await self._stream(step, on_draft)
         except ModelCallLimitExceededError:
             # The turn stopped between steps; closing it with a reply keeps the conversation.
             await self._graph.aupdate_state(self._thread, {"messages": [AIMessage(LIMIT_REPLY)]})
@@ -148,9 +132,31 @@ class LangChainAgent:
 
         return text
 
+    async def _stream(
+        self, step: dict[str, Any] | Command[Any], on_draft: OnDraft | None
+    ) -> tuple[dict[str, Any], tuple[Interrupt, ...]]:
+        """Run the graph, pass the answer on as it grows, and return the last state and pauses."""
+        draft = ""
+        state: dict[str, Any] = {}
+        pauses: tuple[Interrupt, ...] = ()
+        async for part in self._graph.astream(
+            step, self._thread, stream_mode=["messages", "values"], version="v2"
+        ):
+            if part["type"] == "values":
+                state, pauses = part["data"], part["interrupts"]
+                continue
+
+            token, _ = part["data"]
+            if isinstance(token, AIMessageChunk) and token.text and on_draft:
+                draft += token.text
+                on_draft(draft)
+
+        return state, pauses
+
     def _forget(self) -> None:
-        self._thread = self._new_thread()
+        self._thread = self._new_conversation()
         self._waiting = None
 
-    def _new_thread(self) -> RunnableConfig:
+    def _new_conversation(self) -> RunnableConfig:
+        """A fresh conversation memory: the checkpointer keeps the history under this thread_id."""
         return {"configurable": {"thread_id": str(uuid4())}, "callbacks": self._callbacks}
