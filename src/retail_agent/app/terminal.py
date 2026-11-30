@@ -29,7 +29,7 @@ class RichTerminal:
 
     def show(self, text: str) -> None:
         self._stop_draft()
-        print_plain(self._console, text)
+        self._console.print(text, markup=False, highlight=False)
 
     def show_draft(self, markdown: str) -> None:
         if self._draft is None:
@@ -72,7 +72,3 @@ class RichTerminal:
 def _answer(markdown: str) -> Markdown:
     # Rich passes escape sequences through, and the model's text may carry some from the data.
     return Markdown(strip_invisible(markdown))
-
-
-def print_plain(console: Console, text: str, *, soft_wrap: bool = False) -> None:
-    console.print(text, markup=False, highlight=False, soft_wrap=soft_wrap)

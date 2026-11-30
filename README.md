@@ -89,16 +89,6 @@ The report was deleted.
 Any other answer deletes nothing. You see and delete only your own reports. A deleted report
 is marked as deleted in the local database, not erased.
 
-```bash
-uv run retail-agent sql "SELECT name, retail_price FROM products LIMIT 5" --user ben
-```
-
-Runs one query through the same checks the agent will use. It prints the query that really
-ran (with the brand filter added), the result as a table, and one log line. A query that asks
-for personal data or another brand is refused, and the log line says why.
-
-Exit codes: `0` the query ran, `1` it was refused, `2` the setup is wrong.
-
 ### Traces
 
 Every question is recorded as one trace: the question, each model call with its tokens, each
@@ -199,7 +189,7 @@ The numbers change as the public dataset is updated.
 uv run pytest
 ```
 
-472 tests, about 3 seconds. They run on fakes and need no Google account.
+464 tests, about 3 seconds. They run on fakes and need no Google account.
 
 ## Code style
 
@@ -223,7 +213,8 @@ uv run ruff format && uv run ruff check && uv run pyright && uv run pytest
 - Age, city and similar fields can single out a customer; see section 5.2 of the design.
 - langfuse-lite is new and was tested on macOS only. Two chats at once on one `langfuse.db` were
   not tested.
-- Ctrl+C closes the chat; at the deletion question it means "no".
+- Ctrl+C closes the chat; at the deletion question it means "no". While the chat waits for
+  typing, the first Ctrl+C is taken by asyncio, so it takes two presses there.
 - Ctrl+C during an answer also reaches the local trace viewer, so the trace of that last turn
   is lost.
 - When a turn fails, the agent forgets the conversation so far and says so.

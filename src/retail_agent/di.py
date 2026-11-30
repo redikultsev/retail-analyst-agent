@@ -42,10 +42,6 @@ def build_profile_repository(settings: Settings) -> ProfileRepository:
     return ProfileRepository(_app_database(settings))
 
 
-def build_console() -> Console:
-    return Console()
-
-
 def build_chat(settings: Settings, profile: Profile, warehouse: Warehouse) -> Chat:
     conversation_id = str(uuid4())
     reports = ReportRepository(_app_database(settings))
@@ -54,7 +50,7 @@ def build_chat(settings: Settings, profile: Profile, warehouse: Warehouse) -> Ch
     agent = build_agent(settings, profile, warehouse, reports, conversation_id, tracer.callbacks())
     return Chat(
         agent,
-        RichTerminal(build_console()),
+        RichTerminal(Console()),
         profile,
         tracer,
         deletion_max_shown=settings.deletion_max_shown,

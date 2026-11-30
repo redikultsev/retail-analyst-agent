@@ -257,7 +257,8 @@ stuck. In that test on 2026-11-29 the first chunk came after 7 to 9 s on
 When a turn fails, the conversation memory is cleared, so a half-finished turn does not confuse
 the next one, and the person is told so: "I could not answer that, and I lost the context of this
 conversation. Please ask again with the details." A turn that ran out of time says so.
-Ctrl+C closes the chat, as in any command-line program; at the deletion question it means "no".
+Ctrl+C closes the chat; at the deletion question it means "no". While the chat waits for typing,
+it takes two presses: asyncio takes the first one.
 
 ### 3.3 Saved reports and deletion
 

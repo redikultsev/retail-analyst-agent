@@ -1,5 +1,3 @@
-from decimal import Decimal
-
 import pytest
 from fakes import BrokenModel, FakeExecutor, FakeTracer, ScriptedModel, brands
 from langchain_core.messages import AIMessage
@@ -8,7 +6,6 @@ from typer.testing import CliRunner
 from retail_agent.app.cli import app
 from retail_agent.domain.policy import Policy
 from retail_agent.domain.report import ReportsUnavailable
-from retail_agent.query.query_executor import Fetched, QueryRejected
 from retail_agent.query.warehouse import Warehouse
 
 runner = CliRunner()
@@ -141,72 +138,6 @@ def test_chat_warns_about_brands_missing_from_the_data_before_the_greeting(requi
 
     assert result.exit_code == 0
     assert result.output.index("not found in the data") < result.output.index("Signed in")
-
-
-def test_sql_prints_the_result_as_a_table(required_env, warehouse):
-    warehouse(FakeExecutor(fetch=Fetched(("name", "revenue"), (("Jeans", Decimal("120.50")),), 1)))
-
-    result = runner.invoke(app, ["sql", "SELECT name FROM products", "--user", "alice"])
-
-    assert result.exit_code == 0
-    for text in ("name", "revenue", "Jeans", "120.50"):
-        assert text in result.output
-
-
-def test_sql_prints_the_query_that_was_really_run(required_env, warehouse):
-    warehouse(FakeExecutor())
-
-    result = runner.invoke(app, ["sql", "SELECT name FROM products", "--user", "chloe"])
-
-    assert "Polo Ralph Lauren" in result.output
-
-
-def test_sql_prints_the_log_record(required_env, warehouse):
-    result = runner.invoke(app, ["sql", "SELECT name FROM products", "--user", "alice"])
-
-    assert "status=ok" in result.output
-    assert "rows=3" in result.output
-
-
-def test_sql_prints_why_a_query_was_refused(required_env, warehouse):
-    result = runner.invoke(app, ["sql", "SELECT email FROM users", "--user", "alice"])
-
-    assert result.exit_code == 1
-    assert "status=denied" in result.output
-    assert "pii_column" in result.output
-
-
-def test_sql_hides_the_runtime_error_text_from_a_brand_manager(required_env, warehouse):
-    warehouse(FakeExecutor(fetch=QueryRejected("LEAK:36/China")))
-
-    result = runner.invoke(app, ["sql", "SELECT name FROM products", "--user", "ben"])
-
-    assert "status=runtime_error" in result.output
-    assert "LEAK" not in result.output
-    assert "detail=[hidden" in result.output
-
-
-def test_sql_shows_the_runtime_error_text_to_someone_who_sees_all_brands(required_env, warehouse):
-    warehouse(FakeExecutor(fetch=QueryRejected("LEAK:36/China")))
-
-    result = runner.invoke(app, ["sql", "SELECT name FROM products", "--user", "alice"])
-
-    assert "detail=LEAK:36/China" in result.output
-
-
-def test_sql_prints_square_brackets_as_they_are(required_env, warehouse):
-    warehouse(FakeExecutor(fetch=Fetched(("name",), (("Acme [/]",),), 1)))
-
-    result = runner.invoke(app, ["sql", "SELECT name FROM products", "--user", "alice"])
-
-    assert "Acme [/]" in result.output
-
-
-def test_sql_rejects_an_unknown_user(required_env, warehouse):
-    result = runner.invoke(app, ["sql", "SELECT 1", "--user", "dave"])
-
-    assert result.exit_code == 2
-    assert "dave" in result.output
 
 
 def test_chat_says_it_is_checking_access_before_the_greeting(required_env, warehouse):

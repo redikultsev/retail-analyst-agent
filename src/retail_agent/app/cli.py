@@ -1,20 +1,17 @@
 import asyncio
 import logging
-import signal
 from typing import Annotated, NoReturn
 
 import typer
 
 from retail_agent.adapters.profile_repository import ProfileError
-from retail_agent.app.chat import Chat
-from retail_agent.app.sql_report import print_outcome
 from retail_agent.config import ConfigError, Settings, load_settings
-from retail_agent.di import build_chat, build_console, build_profile_repository, build_warehouse
+from retail_agent.di import build_chat, build_profile_repository, build_warehouse
 from retail_agent.domain.policy import Brands, describe
 from retail_agent.domain.profile import Profile
 from retail_agent.domain.report import ReportsUnavailable
 from retail_agent.query.startup_check import WarehouseNotReady, missing_brands
-from retail_agent.query.warehouse import Refused, Warehouse
+from retail_agent.query.warehouse import Warehouse
 
 app = typer.Typer(
     help="Chat agent that answers retail analysis questions with safe BigQuery SQL.",
@@ -24,7 +21,6 @@ app = typer.Typer(
 User = Annotated[str, typer.Option("--user", help="Who is asking. See 'retail-agent users'.")]
 LOG_FILE = "retail_agent.log"
 SETUP_HINT = "Check GOOGLE_CLOUD_PROJECT and your Google credentials."
-Query = Annotated[str, typer.Argument(help="SQL to run under the rules of that user.")]
 
 
 @app.command()
@@ -44,19 +40,7 @@ def chat(user: User) -> None:
     except ReportsUnavailable as error:
         _fail(str(error))
 
-    asyncio.run(_in_the_terminal(session))
-
-
-@app.command()
-def sql(query: Query, user: User) -> None:
-    """Run one query through the same checks the agent uses and show what happened."""
-    settings = _settings()
-    profile = _profile(settings, user)
-    _log_to_file(settings)
-    outcome = asyncio.run(build_warehouse(settings, profile).run(query))
-    print_outcome(build_console(), outcome, profile.scope)
-    if isinstance(outcome, Refused):
-        raise typer.Exit(code=1)
+    asyncio.run(session.run())
 
 
 @app.command()
@@ -82,13 +66,6 @@ def _profile(settings: Settings, user: str) -> Profile:
         return build_profile_repository(settings).get(user)
     except ProfileError as error:
         _fail(str(error))
-
-
-async def _in_the_terminal(session: Chat) -> None:
-    # asyncio.run turns Ctrl+C into a cancel that a waiting input() never sees, so the prompt
-    # would ignore it. Python's usual handler makes Ctrl+C end the chat at once, anywhere.
-    signal.signal(signal.SIGINT, signal.default_int_handler)
-    await session.run()
 
 
 def _log_to_file(settings: Settings) -> None:
