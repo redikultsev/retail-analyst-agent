@@ -28,6 +28,10 @@ class DeletionRequest:
     reports: tuple[ReportSummary, ...]
 
 
+class ReportsUnavailable(Exception):
+    """The report library cannot be read or written."""
+
+
 class ReportLibrary(Protocol):
     """Saved reports. Every read and write is limited to one owner."""
 

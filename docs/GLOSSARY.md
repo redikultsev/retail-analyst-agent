@@ -30,5 +30,19 @@ A report an Executive chose to keep in the report library. It belongs to that Ex
 _Avoid_: Document, file
 
 **Trio**:
-One Golden Bucket record: a question, the SQL an analyst wrote for it, and the analyst report.
+One Golden Bucket record: a question, the SQL an analyst wrote for it with parameters instead of
+values, and the analyst's notes on how to read the result. It holds the method, not numbers.
 _Avoid_: Example, sample
+
+**Refusal**:
+What Warehouse returns instead of rows: a status and a reason the model can act on.
+_Avoid_: Error, exception
+
+**Turn**:
+One message from an Executive and the agent's answer to it. One trace is recorded per turn.
+_Avoid_: Question (a turn may be a remark, not a question)
+
+**Deletion Request**:
+A pause in the conversation that shows the reports to be deleted (the first 20 and the count) and
+waits for the Executive's yes.
+_Avoid_: Confirmation dialog

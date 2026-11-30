@@ -1,11 +1,12 @@
 from decimal import Decimal
+from typing import Any
 
 import pytest
 from fakes import BrokenModel, FakeExecutor, ScriptedModel, sql_call
-from langchain.agents.middleware.model_call_limit import ModelCallLimitExceededError
+from langchain_core.exceptions import ModelInvalidRequestError
 from langchain_core.messages import AIMessage
 
-from retail_agent.agent.langchain_agent import LangChainAgent
+from retail_agent.agent.langchain_agent import LIMIT_REPLY, LangChainAgent
 from retail_agent.agent.sql_tool import RUN_SQL, sql_tool
 from retail_agent.domain.policy import Brands, Policy
 from retail_agent.query.query_executor import Fetched
@@ -19,7 +20,7 @@ def agent(
 ) -> LangChainAgent:
     warehouse = Warehouse(
         executor or FakeExecutor(),
-        Policy(scope=BEN_SCOPE),
+        Policy(scope=BEN_SCOPE, row_limit=500),
         max_bytes=1_000_000,
         max_result_chars=20_000,
         secrets=(),
@@ -87,11 +88,20 @@ async def test_queries_stop_at_the_limit_for_one_question() -> None:
     assert len(executor.fetches) == 2
 
 
-async def test_too_many_model_calls_end_the_question_with_an_error() -> None:
+async def test_too_many_model_calls_end_the_question_with_a_clear_reply() -> None:
     model = ScriptedModel([sql_call("SELECT 1", n) for n in range(5)])
 
-    with pytest.raises(ModelCallLimitExceededError):
-        await agent(model, max_model_calls=2).reply("dig deeper")
+    assert await agent(model, max_model_calls=2).reply("dig deeper") == LIMIT_REPLY
+
+
+async def test_the_conversation_goes_on_after_the_limit() -> None:
+    model = ScriptedModel([sql_call("SELECT 1", 0), sql_call("SELECT 1", 1), AIMessage("done")])
+    chat_agent = agent(model, max_model_calls=2)
+
+    await chat_agent.reply("a question that is too hard")
+    await chat_agent.reply("an easy question")
+
+    assert "too hard" in model.seen[-1]
 
 
 async def test_fallback_model_answers_when_the_main_one_fails() -> None:
@@ -101,14 +111,14 @@ async def test_fallback_model_answers_when_the_main_one_fails() -> None:
 
 
 async def test_a_failed_question_is_forgotten() -> None:
-    model = ScriptedModel([sql_call("SELECT 1", 0), sql_call("SELECT 1", 1), AIMessage("done")])
-    chat_agent = agent(model, max_model_calls=2)
+    model = ScriptedModel([AIMessage(""), AIMessage("done")])
+    chat_agent = agent(model)
 
-    with pytest.raises(ModelCallLimitExceededError):
-        await chat_agent.reply("a question that is too hard")
+    with pytest.raises(RuntimeError):
+        await chat_agent.reply("a question that failed")
     await chat_agent.reply("an easy question")
 
-    assert "too hard" not in model.seen[-1]
+    assert "failed" not in model.seen[-1]
 
 
 async def test_an_empty_answer_is_an_error() -> None:
@@ -123,3 +133,19 @@ async def test_a_question_that_takes_too_long_ends_with_an_error() -> None:
 
     with pytest.raises(TimeoutError):
         await agent(model, timeout_s=0).reply("hello")
+
+
+class RejectsTheRequest(ScriptedModel):
+    def __init__(self) -> None:
+        super().__init__([])
+
+    def _generate(self, messages: Any, *args: Any, **kwargs: Any) -> Any:
+        raise ModelInvalidRequestError("400 the request is malformed")
+
+
+async def test_a_malformed_request_does_not_go_to_the_fallback() -> None:
+    fallback = ScriptedModel([AIMessage("from the fallback")])
+
+    with pytest.raises(ModelInvalidRequestError):
+        await agent(RejectsTheRequest(), fallback=fallback).reply("hello")
+    assert fallback.seen == []

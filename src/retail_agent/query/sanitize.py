@@ -1,6 +1,8 @@
 import re
 import unicodedata
 
+from retail_agent.domain.pii import mask_pii
+
 REDACTED = "[redacted]"
 MAX_ERROR_CHARS = 300
 
@@ -21,12 +23,17 @@ def one_line(text: str) -> str:
     return " ".join(text.split())
 
 
-def error_text(detail: str, secrets: tuple[str, ...]) -> str:
+def error_for_model(detail: str, secrets: tuple[str, ...]) -> str:
     text = QUERY_POSITION.sub("", URL.sub("", detail))
     return one_line(redact(text, secrets))[:MAX_ERROR_CHARS]
 
 
-def safe_text(text: str) -> str:
+def error_for_log(detail: str, secrets: tuple[str, ...]) -> str:
+    """An error detail for the log: one line, without secrets, emails or phone numbers."""
+    return mask_pii(one_line(redact(detail, secrets)), "query error")
+
+
+def strip_invisible(text: str) -> str:
     return "".join(
         char
         for char in text

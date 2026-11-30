@@ -5,21 +5,30 @@ from fakes import BEN, FakeTerminal, FakeTracer, ScriptedModel, tool_call, tool_
 from langchain_core.messages import AIMessage
 
 from retail_agent.agent.langchain_agent import LangChainAgent
-from retail_agent.agent.report_tools import DELETE_REPORTS, report_tools
+from retail_agent.agent.report_tools import DELETE_REPORTS, ReportLimits, report_tools
 from retail_agent.app.chat import Chat
-from retail_agent.domain.report import DeletionRequest, Report, ReportSummary
+from retail_agent.domain.report import DeletionRequest, Report, ReportSummary, ReportsUnavailable
+
+LIMITS = ReportLimits(max_title_chars=40, max_body_chars=200, max_listed=5)
 
 
 def agent(model, reports) -> LangChainAgent:
     return LangChainAgent(
         model,
         ScriptedModel([]),
-        report_tools(reports, "ben", "talk-1"),
+        report_tools(reports, "ben", "talk-1", LIMITS),
         "You are a retail analyst.",
         max_model_calls=10,
         max_tool_calls={DELETE_REPORTS: 1},
         timeout_s=5.0,
     )
+
+
+class BrokenLibrary:
+    def add(self, *args, **kwargs):
+        raise ReportsUnavailable("the database is locked")
+
+    find = delete = add
 
 
 def delete_call(ids, number=0) -> AIMessage:
@@ -152,7 +161,7 @@ async def test_every_answered_request_is_written_to_the_log(
     await chat_agent.reply("delete the Diesel report")
     await chat_agent.resume(agreed=agreed)
 
-    assert f"owner=ben shown=[{first.id}]" in caplog.text
+    assert f"owner=ben found=[{first.id}]" in caplog.text
     assert f"deleted={deleted}" in caplog.text
 
 
@@ -200,9 +209,93 @@ async def test_in_a_chat_a_yes_deletes_the_report_and_the_model_reports_it(repor
     model = ScriptedModel([delete_call([first.id]), AIMessage("The report is gone.")])
     terminal = FakeTerminal(["delete the Diesel report"], confirm=True)
 
-    await Chat(agent(model, reports), terminal, BEN, FakeTracer()).run()
+    await Chat(agent(model, reports), terminal, BEN, FakeTracer(), deletion_max_shown=20).run()
 
     assert reports.find("ben") == []
     assert last_tool_result(model) == {"status": "deleted", "deleted": 1}
     assert "1. Diesel returns" in terminal.shown[1]
     assert terminal.shown[2:] == ["The report is gone."]
+
+
+async def test_reports_are_deleted_by_a_filter_without_listing_ids(reports) -> None:
+    diesel = reports.add("ben", "talk-1", "Diesel returns", "body")
+    kept = reports.add("ben", "talk-1", "Joe's Jeans revenue", "body")
+    delete = tool_call("delete_reports", {"mentioning": "diesel"})
+    model = ScriptedModel([delete, AIMessage("Gone.")])
+    chat_agent = agent(model, reports)
+
+    outcome = await chat_agent.reply("delete all reports mentioning Diesel")
+    await chat_agent.resume(agreed=True)
+
+    assert outcome == DeletionRequest((summary(diesel),))
+    assert reports.find("ben") == [kept]
+
+
+async def test_deleting_all_reports_asks_about_every_one_of_them(reports) -> None:
+    saved = [reports.add("ben", "talk-1", f"Report {number}", "body") for number in range(25)]
+    model = ScriptedModel([tool_call("delete_reports", {"all_reports": True}), AIMessage("Gone.")])
+    chat_agent = agent(model, reports)
+
+    outcome = await chat_agent.reply("delete all my reports")
+    await chat_agent.resume(agreed=True)
+
+    assert outcome == DeletionRequest(tuple(summary(report) for report in saved))
+    assert reports.find("ben") == []
+
+
+async def test_a_request_without_a_selection_is_refused(reports) -> None:
+    reports.add("ben", "talk-1", "Diesel returns", "body")
+    model = ScriptedModel([tool_call("delete_reports", {}), AIMessage("Which ones?")])
+
+    assert await agent(model, reports).reply("delete") == "Which ones?"
+    assert last_tool_result(model)["status"] == "no_selection"
+
+
+async def test_a_report_gone_before_the_answer_is_reported_as_not_found(reports) -> None:
+    first = reports.add("ben", "talk-1", "Diesel returns", "body")
+    model = ScriptedModel([delete_call([first.id]), AIMessage("done")])
+    chat_agent = agent(model, reports)
+
+    await chat_agent.reply("delete the Diesel report")
+    reports.delete("ben", [first.id])
+    await chat_agent.resume(agreed=True)
+
+    assert last_tool_result(model)["status"] == "not_found"
+
+
+async def test_the_list_for_the_model_is_capped_with_the_total(reports) -> None:
+    for number in range(LIMITS.max_listed + 3):
+        reports.add("ben", "talk-1", f"Report {number}", "body")
+    model = ScriptedModel([tool_call("find_reports", {}), AIMessage("Many.")])
+
+    await agent(model, reports).reply("what reports do I have?")
+
+    result = last_tool_result(model)
+    assert (len(result["reports"]), result["total"]) == (LIMITS.max_listed, LIMITS.max_listed + 3)
+
+
+async def test_a_report_that_is_too_long_is_not_saved(reports) -> None:
+    save = tool_call("save_report", {"title": "Long", "body": "x" * (LIMITS.max_body_chars + 1)})
+    model = ScriptedModel([save, AIMessage("Too long.")])
+
+    await agent(model, reports).reply("save this as a report")
+
+    assert last_tool_result(model)["status"] == "too_long"
+    assert reports.find("ben") == []
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        tool_call("save_report", {"title": "t", "body": "b"}),
+        tool_call("find_reports", {}),
+        tool_call("delete_reports", {"ids": [1]}),
+    ],
+)
+async def test_a_broken_report_library_is_told_to_the_model_not_fatal(call) -> None:
+    model = ScriptedModel([call, AIMessage("Reports are not available right now.")])
+
+    reply = await agent(model, BrokenLibrary()).reply("my reports")
+
+    assert reply == "Reports are not available right now."
+    assert last_tool_result(model)["status"] == "unavailable"

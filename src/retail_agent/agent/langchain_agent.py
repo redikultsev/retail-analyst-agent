@@ -6,20 +6,47 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 from uuid import uuid4
 
+from httpx import TransportError
 from langchain.agents import create_agent
 from langchain.agents.middleware import (
     ModelCallLimitMiddleware,
-    ModelFallbackMiddleware,
     ToolCallLimitMiddleware,
+    ToolErrorMiddleware,
 )
+from langchain.agents.middleware.model_call_limit import ModelCallLimitExceededError
 from langchain_core.callbacks import BaseCallbackHandler
+from langchain_core.exceptions import (
+    ModelAPIError,
+    ModelConnectionError,
+    ModelNotFoundError,
+    ModelRateLimitError,
+    ModelTimeoutError,
+)
 from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
+from retail_agent.agent.report_tools import unavailable_reports
 from retail_agent.domain.report import DeletionRequest, ReportSummary
+
+LIMIT_REPLY = (
+    "I reached the limit of steps for one question before finishing. "
+    "Ask a narrower question, for example about a shorter period or fewer products."
+)
+
+# Errors of the provider, not of the request: another model may still answer.
+# A rejected request (400, 401, 403) would fail on the fallback the same way.
+FALLBACK_ON = (
+    ModelRateLimitError,
+    ModelAPIError,
+    ModelConnectionError,
+    ModelTimeoutError,
+    ModelNotFoundError,
+    TransportError,
+)
 
 
 class LangChainAgent:
@@ -35,8 +62,11 @@ class LangChainAgent:
         timeout_s: float,
         callbacks: Sequence[BaseCallbackHandler] = (),
     ) -> None:
+        # create_agent is typed for a single chat model but works with fallbacks too:
+        # bind_tools reaches both models.
+        model_with_fallback = model.with_fallbacks([fallback], exceptions_to_handle=FALLBACK_ON)
         self._graph = create_agent(  # pyright: ignore[reportCallIssue]
-            model,
+            model_with_fallback,  # pyright: ignore[reportArgumentType]
             tools,
             system_prompt=system_prompt,
             checkpointer=InMemorySaver(),
@@ -46,7 +76,7 @@ class LangChainAgent:
                     ToolCallLimitMiddleware(tool_name=name, run_limit=limit)
                     for name, limit in max_tool_calls.items()
                 ),
-                ModelFallbackMiddleware(fallback),
+                ToolErrorMiddleware(unavailable_reports),
             ],
         )
         self._timeout_s = timeout_s
@@ -75,19 +105,27 @@ class LangChainAgent:
         try:
             async with asyncio.timeout(self._timeout_s):
                 state = await self._graph.ainvoke(step, self._thread)
-        except Exception:
-            # A failed question leaves a half-finished turn in the memory, so the memory is dropped.
+        except ModelCallLimitExceededError:
+            # The turn stopped between steps; closing it with a reply keeps the conversation.
+            await self._graph.aupdate_state(self._thread, {"messages": [AIMessage(LIMIT_REPLY)]})
+            self._waiting = None
+            return LIMIT_REPLY
+        except BaseException:
+            # A failed or cancelled question leaves a half-finished turn in the memory.
             self._forget()
             raise
-        pauses = state.get("__interrupt__")
-        if pauses:
-            shown = tuple(ReportSummary(**report) for report in pauses[0].value)
-            self._waiting = DeletionRequest(shown)
+
+        if pauses := state.get("__interrupt__"):
+            reports = tuple(ReportSummary(**report) for report in pauses[0].value)
+            self._waiting = DeletionRequest(reports)
             return self._waiting
+
         self._waiting = None
         text = str(state["messages"][-1].text)
         if not text.strip():
+            self._forget()
             raise RuntimeError("the model returned an empty answer")
+
         return text
 
     def _forget(self) -> None:

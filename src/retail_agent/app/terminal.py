@@ -1,3 +1,5 @@
+from contextlib import suppress
+
 from rich.console import Console
 from rich.markdown import Markdown
 from rich.text import Text
@@ -34,7 +36,9 @@ class RichTerminal:
         try:
             return self._console.input(prompt)
         except (EOFError, KeyboardInterrupt):
-            self._console.print()
+            # A launcher such as `uv run` may pass the same Ctrl+C on a second time.
+            with suppress(KeyboardInterrupt):
+                self._console.print()
             return None
 
 

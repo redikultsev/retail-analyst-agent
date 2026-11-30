@@ -46,14 +46,14 @@ def test_reads_values_from_env_file(tmp_path):
 
 
 def test_langfuse_is_off_without_keys(required_env):
-    assert load().langfuse_enabled is False
+    assert load().langfuse_keys is None
 
 
 def test_langfuse_is_on_with_both_keys(required_env, monkeypatch):
     monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", "pk-test")
     monkeypatch.setenv("LANGFUSE_SECRET_KEY", "sk-test")
 
-    assert load().langfuse_enabled is True
+    assert load().langfuse_keys == ("pk-test", "sk-test")
 
 
 def test_data_directory_defaults_to_a_local_folder(required_env):
@@ -69,10 +69,10 @@ def test_data_directory_can_be_moved(required_env, monkeypatch):
 def test_query_and_result_limits_have_defaults(required_env):
     settings = load()
 
-    assert settings.query_max_bytes == 1_000_000_000
-    assert settings.query_timeout_s == 30
-    assert settings.result_max_chars == 20_000
-    assert settings.result_max_rows == 500
+    assert settings.query_max_bytes == 10_000_000_000
+    assert settings.query_timeout_s == 120
+    assert settings.result_max_chars == 100_000
+    assert settings.result_max_rows == 2_000
 
 
 def test_limits_can_be_changed(required_env, monkeypatch):

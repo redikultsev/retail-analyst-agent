@@ -2,7 +2,8 @@ import sqlite3
 
 import pytest
 
-from retail_agent.adapters.report_repository import ReportRepository, ReportsUnavailable
+from retail_agent.adapters.report_repository import ReportRepository
+from retail_agent.domain.report import ReportsUnavailable
 
 
 def test_saved_report_is_found_by_its_owner(reports) -> None:
@@ -99,3 +100,14 @@ def test_unusable_folder_is_reported_as_reports_unavailable(tmp_path) -> None:
 
     with pytest.raises(ReportsUnavailable):
         ReportRepository(tmp_path / "taken" / "retail_agent.db")
+
+
+def test_a_database_deleted_while_running_is_an_error_not_an_empty_library(tmp_path) -> None:
+    database = tmp_path / "retail_agent.db"
+    reports = ReportRepository(database)
+    reports.add("ben", "talk-1", "Diesel returns", "body")
+    database.unlink()
+
+    with pytest.raises(ReportsUnavailable):
+        reports.find("ben")
+    assert not database.exists()

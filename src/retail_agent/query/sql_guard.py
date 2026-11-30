@@ -69,6 +69,7 @@ def check(sql: str, policy: Policy) -> AllowedQuery | Rejected:
         _check_columns(query, policy)
         _check_functions(query)
         _replace_tables(query, policy)
+        _drop_dataset_path_from_columns(query)
         _require_no_other_tables(query)
         _apply_row_limit(query, policy.row_limit)
         return AllowedQuery(query.sql(dialect=DIALECT))
@@ -92,15 +93,18 @@ def _parse(sql: str) -> exp.Query:
         raise _Reject("sql_error", f"{UNPARSABLE} {where}.") from None
     except SqlglotError:
         raise unparsable from None
+
     if not statements:
         raise unparsable
     if len(statements) > 1:
         raise _Reject("multiple_statements", "Send exactly one SELECT statement.")
+
     statement = statements[0]
     if not isinstance(statement, exp.Query) or statement.find(exp.Into):
         raise _Reject("not_select", "Only SELECT statements are allowed.")
     if isinstance(statement, exp.Select) and not statement.expressions:
         raise unparsable
+
     return statement
 
 
@@ -110,6 +114,7 @@ def _check_columns(query: exp.Query, policy: Policy) -> None:
     if pii:
         subject = f"Column {pii[0]} is" if len(pii) == 1 else f"Columns {', '.join(pii)} are"
         raise _Reject("pii_column", f"{subject} not available. Identify customers by id.")
+
     hidden = sorted(names & HIDDEN_FROM_BRAND_SCOPE)
     if isinstance(policy.scope, Brands) and hidden:
         raise _Reject(
@@ -121,15 +126,18 @@ def _check_columns(query: exp.Query, policy: Policy) -> None:
 
 def _check_functions(query: exp.Query) -> None:
     for node in query.find_all(exp.SessionUser, exp.Parameter, exp.Dot, exp.Anonymous):
-        if isinstance(node, exp.SessionUser):
-            what = "SESSION_USER"
-        elif _is_system_variable(node):
-            what = "System variables (@@)"
-        elif _is_foreign_function(node):
-            what = f"Function {node.sql(dialect=DIALECT).split('(')[0]}"
-        else:
-            continue
-        raise _Reject("function_not_allowed", f"{what} is not available.")
+        if forbidden := _forbidden_name(node):
+            raise _Reject("function_not_allowed", f"{forbidden} is not available.")
+
+
+def _forbidden_name(node: exp.Expr) -> str | None:
+    if isinstance(node, exp.SessionUser):
+        return "SESSION_USER"
+    if _is_system_variable(node):
+        return "System variables (@@)"
+    if _is_foreign_function(node):
+        return f"Function {node.sql(dialect=DIALECT).split('(')[0]}"
+    return None
 
 
 def _is_system_variable(node: exp.Expr) -> bool:
@@ -147,13 +155,16 @@ def _is_foreign_function(node: exp.Expr) -> bool:
 
 
 def _replace_tables(query: exp.Query, policy: Policy) -> None:
-    for table in _real_tables(query):
+    for table in _mark_cte_references(query):
         name = _permitted_name(table)
         table.replace(_guarded_table(name, table.alias_or_name, policy.scope))
-    _drop_dataset_path_from_columns(query)
 
 
-def _real_tables(query: exp.Query) -> list[exp.Table]:
+def _mark_cte_references(query: exp.Query) -> list[exp.Table]:
+    """Mark the tables that name a CTE and return the rest.
+
+    _require_no_other_tables relies on the mark.
+    """
     real: list[exp.Table] = []
     for scope in traverse_scope(query):
         for table in scope.tables:
@@ -167,6 +178,7 @@ def _real_tables(query: exp.Query) -> list[exp.Table]:
 def _permitted_name(table: exp.Table) -> str:
     if not isinstance(table.this, exp.Identifier):
         raise _Reject("table_function", "Table functions are not available.")
+
     parts = [part.name for part in table.parts]
     name = parts[-1].lower()
     if name not in VISIBLE_COLUMNS or tuple(parts[:-1]) not in ((), (DATASET,), (CATALOG, DATASET)):
@@ -175,6 +187,7 @@ def _permitted_name(table: exp.Table) -> str:
             f"Table {'.'.join(parts)} is not available. "
             f"Available tables: {', '.join(VISIBLE_COLUMNS)}.",
         )
+
     alias = table.args.get("alias")
     has_extras = any(value for key, value in table.args.items() if key not in PLAIN_TABLE_ARGS)
     if has_extras or (alias is not None and alias.args.get("columns")):
@@ -183,6 +196,7 @@ def _permitted_name(table: exp.Table) -> str:
             f"Select from {name} in a subquery before applying PIVOT, TABLESAMPLE, "
             "FOR SYSTEM_TIME, column aliases or a parenthesised join.",
         )
+
     return name
 
 
@@ -202,6 +216,7 @@ def _dataset_table(name: str) -> exp.Table:
 def _brand_filter(table: str, brands: frozenset[str]) -> exp.Condition:
     if not brands:
         return exp.false()
+
     match table:
         case "products":
             return _is_brand(brands)
@@ -241,6 +256,7 @@ def _require_no_other_tables(query: exp.Query) -> None:
     # The scope walk misses tables in some places, for example a subquery inside
     # IN UNNEST(...). Whatever it missed is still a plain table here and gets rejected.
     cte_names = {cte.alias.lower() for cte in query.find_all(exp.CTE)}
+
     for table in query.find_all(exp.Table):
         if table.meta.get(GUARDED):
             continue

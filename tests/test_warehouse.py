@@ -10,7 +10,7 @@ from retail_agent.query.sql_guard import AllowedQuery, Rejected, check
 from retail_agent.query.warehouse import Answered, Refused, Warehouse
 
 PROJECT = "acme-project-123"
-CEO = Policy(scope=AllBrands())
+CEO = Policy(scope=AllBrands(), row_limit=500)
 MANAGER = Policy(scope=Brands(frozenset({"Diesel"})), row_limit=3)
 QUERY = "SELECT id, country FROM users"
 
@@ -298,7 +298,7 @@ async def test_bug_in_our_own_code_is_refused_and_logged_with_its_traceback(
     def crash(_: str) -> str:
         raise TypeError("our own bug")
 
-    monkeypatch.setattr("retail_agent.query.warehouse.safe_text", crash)
+    monkeypatch.setattr("retail_agent.query.warehouse.strip_invisible", crash)
 
     with caplog.at_level(logging.ERROR):
         outcome = refused(await run(FakeExecutor()))

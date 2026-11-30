@@ -7,7 +7,7 @@ from google.api_core import exceptions as api
 from google.auth import exceptions as auth
 
 from retail_agent.adapters.bigquery_executor import BigQueryExecutor
-from retail_agent.query.query_executor import Fetched, QueryRejected
+from retail_agent.query.query_executor import Fetched, QueryRejected, QueryTooExpensive
 from retail_agent.query.sql_guard import AllowedQuery
 
 QUERY = AllowedQuery("SELECT id, price FROM items")
@@ -113,7 +113,6 @@ async def test_rejection_without_a_message_keeps_the_whole_error_text(connect: C
     [
         api_error(api.Forbidden, "accessDenied"),
         api_error(api.BadRequest, "badRequest"),
-        api_error(api.BadRequest, "bytesBilledLimitExceeded"),
         api.BadRequest("no reason given"),
         api.BadRequest("odd shape", errors=["not a dict"]),
         api.ServiceUnavailable("down"),
@@ -129,9 +128,7 @@ async def test_any_other_error_passes_through_unchanged(
 
 
 @PHASES
-async def test_calls_are_bounded_in_time_and_never_repeat_the_query(
-    connect: Connect, phase: str
-) -> None:
+async def test_calls_are_bounded_in_time(connect: Connect, phase: str) -> None:
     client = StubClient()
 
     await call(connect(client), phase)
@@ -139,7 +136,18 @@ async def test_calls_are_bounded_in_time_and_never_repeat_the_query(
     time_limit = "timeout" if phase == "estimate" else "wait_timeout"
     assert client.options[time_limit] == TIMEOUT_S
     assert client.options["retry"].timeout == TIMEOUT_S
-    assert client.options["job_retry"] is None
+    if phase == "estimate":
+        assert client.options["job_retry"] is None
+    else:
+        assert client.options["job_retry"].timeout == TIMEOUT_S
+
+
+@PHASES
+async def test_the_byte_cap_is_reported_as_too_expensive(connect: Connect, phase: str) -> None:
+    error = api_error(api.BadRequest, "bytesBilledLimitExceeded")
+
+    with pytest.raises(QueryTooExpensive):
+        await call(connect(StubClient(error=error)), phase)
 
 
 async def test_server_keeps_the_query_longer_than_we_wait_for_it(connect: Connect) -> None:

@@ -21,29 +21,30 @@ from langfuse.types import (
 )
 
 from retail_agent.domain.pii import PiiMask
-from retail_agent.query.sanitize import error_text, redact
+from retail_agent.query.sanitize import error_for_model, redact
 
 logger = logging.getLogger(__name__)
 
-QUESTION = "question"
+TURN = "turn"
 
 
 class NoTracer:
     """Stands in when traces cannot be recorded, so the chat still works."""
 
     recording = False
+    viewer = None
 
     def callbacks(self) -> list[BaseCallbackHandler]:
         return []
 
     @contextmanager
-    def question(self, text: str) -> Generator["NoTracer"]:
+    def turn(self, text: str) -> Generator["NoTracer"]:
         yield self
 
     def answered(self, reply: str) -> None:
         pass
 
-    def failed(self, error: Exception) -> None:
+    def failed(self, error: BaseException) -> None:
         pass
 
     def close(self) -> None:
@@ -64,22 +65,22 @@ class CleanCallbackHandler(CallbackHandler):
         self, error: BaseException
     ) -> tuple[Literal["DEFAULT", "ERROR"], str]:
         level, message = super()._get_error_level_and_status_message(error)
-        return level, PiiMask().hide(error_text(message, self._secrets))
+        return level, PiiMask().hide(error_for_model(message, self._secrets))
 
 
-class LangfuseQuestion:
+class LangfuseTurn:
     def __init__(self, span: Any) -> None:
         self._span = span
 
     def answered(self, reply: str) -> None:
         self._span.update(output=reply)
 
-    def failed(self, error: Exception) -> None:
+    def failed(self, error: BaseException) -> None:
         self._span.update(level="ERROR", status_message=type(error).__name__)
 
 
 class LangfuseTracer:
-    """Records one trace per question, with the model and tool calls inside it."""
+    """Records one trace per turn, with the model and tool calls inside it."""
 
     recording = True
 
@@ -97,16 +98,20 @@ class LangfuseTracer:
         self._conversation_id = conversation_id
         self._local = local
 
+    @property
+    def viewer(self) -> str | None:
+        return self._local.url if self._local else None
+
     def callbacks(self) -> list[BaseCallbackHandler]:
         return [self._handler]
 
     @contextmanager
-    def question(self, text: str) -> Generator[LangfuseQuestion]:
+    def turn(self, text: str) -> Generator[LangfuseTurn]:
         with (
             propagate_attributes(user_id=self._user, session_id=self._conversation_id),
-            self._client.start_as_current_observation(name=QUESTION, input=text) as span,
+            self._client.start_as_current_observation(name=TURN, input=text) as span,
         ):
-            yield LangfuseQuestion(span)
+            yield LangfuseTurn(span)
 
     def close(self) -> None:
         self._client.shutdown()
@@ -121,15 +126,18 @@ def start_local_langfuse(database: Path) -> langfuse_lite.LangfuseLite:
     return langfuse_lite.serve(db=database)
 
 
-def cleaner(secrets: tuple[str, ...]) -> MaskOtelSpansFunction:
+def span_masker(secrets: tuple[str, ...]) -> MaskOtelSpansFunction:
     """Build the hook that cleans every recorded text just before it is sent."""
 
     def clean(*, params: MaskOtelSpansParams) -> MaskOtelSpansResult:
         patches: dict[OtelSpanIdentifier, OtelSpanPatch] = {}
         for identifier, span in params.spans.items():
-            texts = {key: v for key, v in span.attributes.items() if isinstance(v, str)}
-            cleaned = {key: PiiMask().hide(redact(text, secrets)) for key, text in texts.items()}
-            changed = {key: text for key, text in cleaned.items() if text != texts[key]}
+            changed = {
+                key: cleaned
+                for key, value in span.attributes.items()
+                if isinstance(value, str)
+                and (cleaned := PiiMask().hide(redact(value, secrets))) != value
+            }
             if changed:
                 patches[identifier] = OtelSpanPatch(set_attributes=changed)
         return MaskOtelSpansResult(span_patches=patches)

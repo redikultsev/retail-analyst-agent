@@ -15,9 +15,9 @@ PII = {
     "user_geom",
 }
 USERS = "`bigquery-public-data`.thelook_ecommerce.users"
-CEO = Policy(scope=AllBrands())
-MANAGER = Policy(scope=Brands(frozenset({"Diesel"})))
-NO_BRANDS = Policy(scope=Brands(frozenset()))
+CEO = Policy(scope=AllBrands(), row_limit=500)
+MANAGER = Policy(scope=Brands(frozenset({"Diesel"})), row_limit=500)
+NO_BRANDS = Policy(scope=Brands(frozenset()), row_limit=500)
 
 
 def allowed(sql: str, policy: Policy = MANAGER) -> str:
@@ -83,7 +83,7 @@ def test_manager_sees_only_orders_that_contain_their_products():
 
 
 def test_brand_names_are_escaped():
-    policy = Policy(scope=Brands(frozenset({"Joe's Jeans"})))
+    policy = Policy(scope=Brands(frozenset({"Joe's Jeans"})), row_limit=500)
 
     assert r"brand IN ('Joe\'s Jeans')" in allowed("SELECT name FROM products", policy)
 

@@ -1,10 +1,10 @@
 import sqlite3
 from collections.abc import Generator, Iterable
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
-from retail_agent.domain.report import Report
+from retail_agent.domain.report import Report, ReportsUnavailable
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS reports (
@@ -20,21 +20,17 @@ CREATE TABLE IF NOT EXISTS reports (
 COLUMNS = "id, conversation_id, title, body, created_at"
 
 
-class ReportsUnavailable(Exception):
-    def __init__(self, database: Path, cause: Exception) -> None:
-        super().__init__(f"Cannot use the report database at {database}: {cause}.")
-
-
 class ReportRepository:
     """The report library kept in the local SQLite database."""
 
     def __init__(self, database: Path) -> None:
         self._database = database
+        self._uri = database.resolve().as_uri()
         try:
             database.parent.mkdir(parents=True, exist_ok=True)
         except OSError as error:
-            raise ReportsUnavailable(database, error) from error
-        with self._connect() as connection:
+            raise _unavailable(database, error) from error
+        with self._connect(create=True) as connection:
             connection.executescript(SCHEMA)
 
     def add(self, owner: str, conversation_id: str, title: str, body: str) -> Report:
@@ -61,10 +57,12 @@ class ReportRepository:
                 f"SELECT {COLUMNS} FROM reports WHERE owner = ? AND deleted_at IS NULL ORDER BY id",
                 (owner,),
             ).fetchall()
+
         reports = [
             Report(report_id, owner, conversation, title, body, datetime.fromisoformat(created))
             for report_id, conversation, title, body, created in rows
         ]
+
         if mentioning is not None:
             reports = [report for report in reports if _mentions(report, mentioning)]
         if conversation_id is not None:
@@ -72,6 +70,7 @@ class ReportRepository:
         if ids is not None:
             wanted = set(ids)
             reports = [report for report in reports if report.id in wanted]
+
         return reports
 
     def delete(self, owner: str, ids: Iterable[int]) -> int:
@@ -82,21 +81,29 @@ class ReportRepository:
                 "WHERE id = ? AND owner = ? AND deleted_at IS NULL",
                 [(deleted_at, report_id, owner) for report_id in ids],
             )
+
         return cursor.rowcount
 
     @contextmanager
-    def _connect(self) -> Generator[sqlite3.Connection]:
+    def _connect(self, *, create: bool = False) -> Generator[sqlite3.Connection]:
+        # After the start the file must already exist. If it was deleted, SQLite would
+        # otherwise create an empty one and the reports would vanish without an error.
+        mode = "rwc" if create else "rw"
+
         try:
-            connection = sqlite3.connect(self._database)
-            try:
-                with connection:
-                    yield connection
-            finally:
-                connection.close()
+            with (
+                closing(sqlite3.connect(f"{self._uri}?mode={mode}", uri=True)) as connection,
+                connection,
+            ):
+                yield connection
         except sqlite3.Error as error:
-            raise ReportsUnavailable(self._database, error) from error
+            raise _unavailable(self._database, error) from error
 
 
 def _mentions(report: Report, text: str) -> bool:
     needle = text.casefold()
     return needle in report.title.casefold() or needle in report.body.casefold()
+
+
+def _unavailable(database: Path, cause: Exception) -> ReportsUnavailable:
+    return ReportsUnavailable(f"Cannot use the report database at {database}: {cause}.")

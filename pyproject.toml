@@ -5,6 +5,7 @@ description = "Command line chat agent that answers retail analysis questions wi
 requires-python = ">=3.12"
 dependencies = [
     "google-cloud-bigquery>=3.47.0",
+    "httpx>=0.29",
     "langchain>=1.5.2",
     "langchain-google-genai>=4.5.3",
     "langfuse>=5.2.0,<6",
@@ -24,6 +25,7 @@ build-backend = "hatchling.build"
 
 [dependency-groups]
 dev = [
+    "import-linter>=2.17",
     "pyright>=1.1.414",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
@@ -43,3 +45,29 @@ asyncio_default_fixture_loop_scope = "function"
 [tool.pyright]
 include = ["src", "tests"]
 strict = ["src"]
+
+[tool.importlinter]
+root_package = "retail_agent"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Layers: app on top, then agent and adapters (independent), query, domain"
+type = "layers"
+layers = [
+    "retail_agent.app",
+    "retail_agent.agent | retail_agent.adapters",
+    "retail_agent.query",
+    "retail_agent.domain",
+]
+
+[[tool.importlinter.contracts]]
+name = "Only the app and the composition root know the settings and di"
+type = "forbidden"
+source_modules = ["retail_agent.domain", "retail_agent.query", "retail_agent.agent", "retail_agent.adapters"]
+forbidden_modules = ["retail_agent.di", "retail_agent.config"]
+
+[[tool.importlinter.contracts]]
+name = "The domain uses no frameworks or cloud clients"
+type = "forbidden"
+source_modules = ["retail_agent.domain"]
+forbidden_modules = ["langchain", "langchain_core", "langgraph", "langfuse", "google", "sqlglot", "rich", "typer"]

@@ -11,6 +11,7 @@ def print_outcome(console: Console, outcome: Answered | Refused, scope: AllBrand
     log = outcome.log
     if log.executed_sql:
         print_plain(console, log.executed_sql, soft_wrap=True)
+
     if isinstance(outcome, Answered):
         table = Table()
         for name in outcome.columns:
@@ -20,6 +21,7 @@ def print_outcome(console: Console, outcome: Answered | Refused, scope: AllBrand
         console.print(table)
     else:
         print_plain(console, outcome.message, soft_wrap=True)
+
     print_plain(console, _log_line(log, shareable_detail(log, scope)), soft_wrap=True)
 
 
@@ -34,4 +36,5 @@ def _log_line(log: QueryLog, detail: str | None) -> str:
         "job_id": log.job_id,
         "detail": detail,
     }
+
     return " ".join(f"{name}={value}" for name, value in fields.items() if value is not None)

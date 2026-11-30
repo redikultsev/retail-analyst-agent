@@ -2,7 +2,7 @@ import pytest
 from fakes import FakeExecutor, brands
 
 from retail_agent.domain.policy import AllBrands, Brands, Policy
-from retail_agent.query.startup_check import WarehouseNotReady, verify
+from retail_agent.query.startup_check import WarehouseNotReady, missing_brands
 from retail_agent.query.warehouse import Warehouse
 
 BEN_SCOPE = Brands(frozenset({"Diesel", "Joe's Jeans"}))
@@ -21,33 +21,33 @@ def warehouse(executor: FakeExecutor, scope: AllBrands | Brands, row_limit: int 
 async def test_ceo_is_ready_when_the_warehouse_answers() -> None:
     executor = FakeExecutor(fetch=brands("Diesel", "Wacoal"))
 
-    assert await verify(warehouse(executor, AllBrands())) == set()
+    assert await missing_brands(warehouse(executor, AllBrands())) == set()
 
 
 async def test_manager_is_ready_when_every_brand_is_in_the_data() -> None:
     executor = FakeExecutor(fetch=brands("Diesel", "Joe's Jeans"))
 
-    assert await verify(warehouse(executor, BEN_SCOPE)) == set()
+    assert await missing_brands(warehouse(executor, BEN_SCOPE)) == set()
 
 
 async def test_brands_missing_from_the_data_are_named() -> None:
     executor = FakeExecutor(fetch=brands("Diesel"))
 
-    assert await verify(warehouse(executor, BEN_SCOPE)) == {"Joe's Jeans"}
+    assert await missing_brands(warehouse(executor, BEN_SCOPE)) == {"Joe's Jeans"}
 
 
 async def test_manager_with_no_brand_in_the_data_is_not_ready() -> None:
     executor = FakeExecutor(fetch=brands())
 
     with pytest.raises(WarehouseNotReady, match="Diesel"):
-        await verify(warehouse(executor, BEN_SCOPE))
+        await missing_brands(warehouse(executor, BEN_SCOPE))
 
 
 async def test_manager_without_brands_is_not_ready_and_nothing_is_queried() -> None:
     executor = FakeExecutor()
 
     with pytest.raises(WarehouseNotReady):
-        await verify(warehouse(executor, Brands(frozenset())))
+        await missing_brands(warehouse(executor, Brands(frozenset())))
 
     assert executor.estimates == []
 
@@ -56,20 +56,20 @@ async def test_refusal_from_the_warehouse_is_reported_with_its_cause() -> None:
     executor = FakeExecutor(estimate=RuntimeError("no credentials found"))
 
     with pytest.raises(WarehouseNotReady, match="no credentials found"):
-        await verify(warehouse(executor, BEN_SCOPE))
+        await missing_brands(warehouse(executor, BEN_SCOPE))
 
 
 async def test_cut_brand_list_does_not_name_missing_brands() -> None:
     executor = FakeExecutor(fetch=brands("Diesel", "Joe's Jeans"))
 
-    assert await verify(warehouse(executor, BEN_SCOPE, row_limit=1)) == set()
+    assert await missing_brands(warehouse(executor, BEN_SCOPE, row_limit=1)) == set()
 
 
 async def test_warehouse_that_cannot_be_reached_is_marked_as_such() -> None:
     executor = FakeExecutor(estimate=RuntimeError("ProjectId must be non-empty"))
 
     with pytest.raises(WarehouseNotReady) as raised:
-        await verify(warehouse(executor, BEN_SCOPE))
+        await missing_brands(warehouse(executor, BEN_SCOPE))
 
     assert raised.value.unreachable
 
@@ -78,6 +78,6 @@ async def test_warehouse_that_cannot_be_reached_is_marked_as_such() -> None:
 async def test_other_reasons_are_not_marked_as_unreachable(executor: FakeExecutor) -> None:
 
     with pytest.raises(WarehouseNotReady) as raised:
-        await verify(warehouse(executor, BEN_SCOPE))
+        await missing_brands(warehouse(executor, BEN_SCOPE))
 
     assert not raised.value.unreachable

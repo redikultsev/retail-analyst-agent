@@ -8,9 +8,9 @@ from functools import cached_property
 
 from google.api_core import exceptions as api
 from google.cloud import bigquery
-from google.cloud.bigquery.retry import DEFAULT_RETRY
+from google.cloud.bigquery.retry import DEFAULT_JOB_RETRY, DEFAULT_RETRY
 
-from retail_agent.query.query_executor import Fetched, QueryRejected
+from retail_agent.query.query_executor import Fetched, QueryRejected, QueryTooExpensive
 from retail_agent.query.sql_guard import AllowedQuery
 
 SERVER_STOP_MARGIN_S = 5.0
@@ -23,6 +23,9 @@ class BigQueryExecutor:
         self._timeout_s = timeout_s
         # Without this limit the client keeps retrying a lost connection for ten minutes.
         self._retry = DEFAULT_RETRY.with_timeout(timeout_s)
+        # A SELECT is safe to run again, so a job that failed on a passing backend error or
+        # rate limit is restarted, within the same time limit.
+        self._job_retry = DEFAULT_JOB_RETRY.with_timeout(timeout_s)
 
     async def estimate_bytes(self, query: AllowedQuery) -> int:
         return await asyncio.to_thread(self._estimate_bytes, query.sql)
@@ -35,7 +38,7 @@ class BigQueryExecutor:
         return bigquery.Client(project=self._project)
 
     def _estimate_bytes(self, sql: str) -> int:
-        with _invalid_query_as_rejection():
+        with _bad_request_as_query_error():
             job = self._client.query(
                 sql,
                 job_config=bigquery.QueryJobConfig(dry_run=True),
@@ -43,11 +46,13 @@ class BigQueryExecutor:
                 retry=self._retry,
                 job_retry=None,
             )
+
         # A second read-only check that does not depend on our own SQL parser.
         if job.statement_type != "SELECT":
             raise QueryRejected("Only SELECT statements can run.")
         if job.total_bytes_processed is None:
             raise RuntimeError("BigQuery returned no estimate for the dry run")
+
         return job.total_bytes_processed
 
     def _fetch(self, sql: str, max_rows: int) -> Fetched:
@@ -56,7 +61,8 @@ class BigQueryExecutor:
             # The server stops the query after we stop waiting, so a slow query ends as our timeout.
             job_timeout_ms=int((self._timeout_s + SERVER_STOP_MARGIN_S) * 1000),
         )
-        with _invalid_query_as_rejection():
+
+        with _bad_request_as_query_error():
             rows = self._client.query_and_wait(
                 sql,
                 job_config=config,
@@ -64,8 +70,9 @@ class BigQueryExecutor:
                 wait_timeout=self._timeout_s,
                 api_timeout=self._timeout_s,
                 retry=self._retry,
-                job_retry=None,  # pyright: ignore[reportArgumentType]
+                job_retry=self._job_retry,
             )
+
             return Fetched(
                 columns=tuple(field.name for field in rows.schema),
                 rows=tuple(tuple(row.values()) for row in rows),
@@ -75,11 +82,16 @@ class BigQueryExecutor:
 
 
 @contextmanager
-def _invalid_query_as_rejection() -> Generator[None]:
+def _bad_request_as_query_error() -> Generator[None]:
     try:
         yield
     except api.BadRequest as error:
-        cause = error.errors[0] if error.errors else None
-        if not isinstance(cause, dict) or cause.get("reason") != "invalidQuery":
+        first = error.errors[0] if error.errors else None
+        cause: dict[str, str] = first if isinstance(first, dict) else {}
+        reason = cause.get("reason")
+
+        if reason == "bytesBilledLimitExceeded":
+            raise QueryTooExpensive(str(error)) from error
+        if reason != "invalidQuery":
             raise
         raise QueryRejected(cause.get("message") or str(error)) from error

@@ -4,6 +4,7 @@ from typing import Any
 
 from google.cloud.bigquery import SchemaField
 from google.cloud.bigquery.table import Row
+from langchain_core.exceptions import ModelConnectionError
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.outputs import ChatResult
@@ -116,7 +117,7 @@ class BrokenModel(ScriptedModel):
         super().__init__([])
 
     def _generate(self, messages: list[BaseMessage], *args: Any, **kwargs: Any) -> ChatResult:
-        raise ConnectionError("the model is down")
+        raise ModelConnectionError("the model is down")
 
 
 def sql_call(sql: str, number: int = 0) -> AIMessage:
@@ -161,11 +162,12 @@ class FakeTerminal:
 
 
 class FakeTracer:
-    """Remembers how each question ended."""
+    """Remembers how each turn ended."""
 
-    def __init__(self, *, recording: bool = True) -> None:
+    def __init__(self, *, recording: bool = True, viewer: str | None = None) -> None:
         self.recording = recording
-        self.questions: list[tuple[str, str]] = []
+        self.viewer = viewer
+        self.turns: list[tuple[str, str]] = []
         self.closed = False
 
     def close(self) -> None:
@@ -175,12 +177,12 @@ class FakeTracer:
         return []
 
     @contextmanager
-    def question(self, text: str) -> Generator["FakeTracer"]:
+    def turn(self, text: str) -> Generator["FakeTracer"]:
         self._text = text
         yield self
 
     def answered(self, reply: str) -> None:
-        self.questions.append((self._text, f"answered: {reply}"))
+        self.turns.append((self._text, f"answered: {reply}"))
 
-    def failed(self, error: Exception) -> None:
-        self.questions.append((self._text, f"failed: {type(error).__name__}"))
+    def failed(self, error: BaseException) -> None:
+        self.turns.append((self._text, f"failed: {type(error).__name__}"))

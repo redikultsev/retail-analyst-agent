@@ -1,6 +1,6 @@
 import sqlite3
 from collections.abc import Generator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 from retail_agent.domain.policy import AllBrands, Brands
@@ -77,12 +77,8 @@ class ProfileRepository:
     @contextmanager
     def _connect(self) -> Generator[sqlite3.Connection]:
         try:
-            connection = sqlite3.connect(self._database)
-            try:
-                with connection:
-                    yield connection
-            finally:
-                connection.close()
+            with closing(sqlite3.connect(self._database)) as connection, connection:
+                yield connection
         except sqlite3.Error as error:
             raise ProfilesUnavailable(self._database, error) from error
 
@@ -100,6 +96,7 @@ def _add_demo_people(connection: sqlite3.Connection) -> None:
             "INSERT OR IGNORE INTO profiles (user_key, name, role, all_brands) VALUES (?, ?, ?, ?)",
             (person.key, person.name, person.role, sees_everything),
         )
+
         if isinstance(person.scope, Brands):
             connection.executemany(
                 "INSERT OR IGNORE INTO profile_brands (user_key, brand) VALUES (?, ?)",

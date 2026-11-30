@@ -14,14 +14,14 @@ from retail_agent.adapters.langfuse_tracing import (
     CleanCallbackHandler,
     LangfuseTracer,
     NoTracer,
-    cleaner,
+    span_masker,
     start_local_langfuse,
 )
 from retail_agent.adapters.profile_repository import ProfileRepository
 from retail_agent.adapters.report_repository import ReportRepository
 from retail_agent.agent.langchain_agent import LangChainAgent
 from retail_agent.agent.prompt import system_prompt
-from retail_agent.agent.report_tools import DELETE_REPORTS, report_tools
+from retail_agent.agent.report_tools import DELETE_REPORTS, SAVE_REPORT, ReportLimits, report_tools
 from retail_agent.agent.sql_tool import RUN_SQL, sql_tool
 from retail_agent.app.chat import Chat
 from retail_agent.app.terminal import RichTerminal
@@ -33,13 +33,12 @@ from retail_agent.query.warehouse import Warehouse
 
 logger = logging.getLogger(__name__)
 
+APP_DATABASE = "retail_agent.db"
 LOCAL_LANGFUSE_DATABASE = "langfuse.db"
-MODEL_RETRIES = 2
-MODEL_TIMEOUT_S = 60
 
 
 def build_profile_repository(settings: Settings) -> ProfileRepository:
-    return ProfileRepository(_database(settings))
+    return ProfileRepository(_app_database(settings))
 
 
 def build_console() -> Console:
@@ -48,11 +47,17 @@ def build_console() -> Console:
 
 def build_chat(settings: Settings, profile: Profile, warehouse: Warehouse) -> Chat:
     conversation_id = str(uuid4())
-    reports = ReportRepository(_database(settings))
+    reports = ReportRepository(_app_database(settings))
     # The tracer comes last: it may start a local process, and nothing after it may fail.
     tracer = build_tracer(settings, profile.key, conversation_id)
     agent = build_agent(settings, profile, warehouse, reports, conversation_id, tracer.callbacks())
-    return Chat(agent, RichTerminal(build_console()), profile, tracer)
+    return Chat(
+        agent,
+        RichTerminal(build_console()),
+        profile,
+        tracer,
+        deletion_max_shown=settings.deletion_max_shown,
+    )
 
 
 def build_agent(
@@ -66,10 +71,18 @@ def build_agent(
     return LangChainAgent(
         _build_model(settings, settings.gemini_model),
         _build_model(settings, settings.gemini_fallback_model),
-        [sql_tool(warehouse), *report_tools(reports, profile.key, conversation_id)],
+        [
+            sql_tool(warehouse),
+            *report_tools(reports, profile.key, conversation_id, _report_limits(settings)),
+        ],
         system_prompt(profile, date.today()),
         max_model_calls=settings.agent_max_model_calls,
-        max_tool_calls={RUN_SQL: settings.agent_max_queries, DELETE_REPORTS: 1},
+        max_tool_calls={
+            RUN_SQL: settings.agent_max_queries,
+            SAVE_REPORT: settings.agent_max_saved_reports,
+            # One question to the person per turn: two deletion requests would ask twice.
+            DELETE_REPORTS: 1,
+        },
         timeout_s=settings.agent_timeout_s,
         callbacks=callbacks,
     )
@@ -79,20 +92,20 @@ def build_tracer(settings: Settings, user: str, conversation_id: str) -> Langfus
     """With Langfuse keys traces go to that Langfuse, without them to a local one on SQLite."""
     local = None
     try:
-        if settings.langfuse_public_key and settings.langfuse_secret_key:
-            public_key = settings.langfuse_public_key
-            secret_key = settings.langfuse_secret_key.get_secret_value()
-            host = settings.langfuse_host
+        if settings.langfuse_keys:
+            keys, host = settings.langfuse_keys, settings.langfuse_host
         else:
             local = start_local_langfuse(local_langfuse_database(settings))
-            public_key = local.env["LANGFUSE_PUBLIC_KEY"]
-            secret_key = local.env["LANGFUSE_SECRET_KEY"]
+            # The local server takes any keys; these are the ones langfuse-lite hands out.
+            keys = local.env["LANGFUSE_PUBLIC_KEY"], local.env["LANGFUSE_SECRET_KEY"]
             host = local.url
+
+        public_key, secret_key = keys
         client = Langfuse(
             public_key=public_key,
             secret_key=secret_key,
             base_url=host,
-            mask_otel_spans=cleaner(settings.secrets),
+            mask_otel_spans=span_masker(settings.secrets),
         )
         handler = CleanCallbackHandler(public_key, settings.secrets)
     except Exception:
@@ -100,6 +113,7 @@ def build_tracer(settings: Settings, user: str, conversation_id: str) -> Langfus
         if local:
             local.stop()
         return NoTracer()
+
     return LangfuseTracer(client, handler, user, conversation_id, local)
 
 
@@ -122,14 +136,26 @@ def build_warehouse(settings: Settings, profile: Profile) -> Warehouse:
     )
 
 
-def _database(settings: Settings) -> Path:
-    return settings.data_dir / "retail_agent.db"
+def _app_database(settings: Settings) -> Path:
+    return settings.data_dir / APP_DATABASE
 
 
 def _build_model(settings: Settings, name: str) -> ChatGoogleGenerativeAI:
     return ChatGoogleGenerativeAI(
         model=name,
         api_key=settings.google_api_key,
-        max_retries=MODEL_RETRIES,
-        timeout=MODEL_TIMEOUT_S,
+        streaming=True,
+        retries=settings.model_attempts,
+        # Two limits from one value: Gemini ends the whole answer at this deadline, and the
+        # client waits for each streamed chunk, the first one after the thinking, no longer.
+        request_timeout=settings.model_timeout_s,
+        max_tokens=settings.model_max_output_tokens,
+    )
+
+
+def _report_limits(settings: Settings) -> ReportLimits:
+    return ReportLimits(
+        max_title_chars=settings.report_max_title_chars,
+        max_body_chars=settings.report_max_body_chars,
+        max_listed=settings.report_max_listed,
     )

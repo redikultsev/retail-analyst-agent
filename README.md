@@ -4,7 +4,8 @@ A command line chat agent for retail executives who do not write SQL.
 You ask a question in plain language. The agent writes a BigQuery query, runs it safely,
 explains the result, and can build a report with action items.
 
-Status: work in progress. The design is in [docs/DESIGN.md](docs/DESIGN.md).
+The design, with the architecture diagram and how each requirement is solved, is in
+[docs/DESIGN.md](docs/DESIGN.md).
 
 ## What it does
 
@@ -34,20 +35,28 @@ Fill in `.env`:
 | `GOOGLE_CLOUD_PROJECT` | yes | Your project id. BigQuery jobs run in it. |
 | `GOOGLE_API_KEY` | yes | Gemini API key from Google AI Studio. |
 | `DATA_DIR` | no | Folder for the local database. Default: `./data`. |
-| `QUERY_MAX_BYTES` | no | How much data one query may read. Default: 1 GB. |
-| `QUERY_TIMEOUT_S` | no | How long one query may run, 10 to 600 seconds. Default: 30. |
-| `RESULT_MAX_ROWS` | no | Rows kept from one result. Default: 500. |
-| `RESULT_MAX_CHARS` | no | Characters kept from one result. Default: 20000. |
+| `QUERY_MAX_BYTES` | no | How much data one query may read. Default: 10 GB. |
+| `QUERY_TIMEOUT_S` | no | How long one query may run, 10 to 600 seconds. Default: 120. |
+| `RESULT_MAX_ROWS` | no | Rows kept from one result. Default: 2000. |
+| `RESULT_MAX_CHARS` | no | Characters kept from one result. Default: 100000. |
 | `GEMINI_MODEL` | no | The Gemini model. Default: `gemini-4-hydrogen`. |
 | `GEMINI_FALLBACK_MODEL` | no | The model used when the first one fails. Default: `gemini-3.5-flash-lite`. |
-| `AGENT_MAX_MODEL_CALLS` | no | Model calls for one question. Default: 10. |
-| `AGENT_MAX_QUERIES` | no | Queries for one question. Default: 6. |
-| `AGENT_TIMEOUT_S` | no | Seconds for one question. Default: 120. |
+| `AGENT_MAX_MODEL_CALLS` | no | Model calls for one turn. Default: 30. |
+| `AGENT_MAX_QUERIES` | no | Queries for one turn. Default: 20. |
+| `AGENT_TIMEOUT_S` | no | Seconds for one turn. Default: 900. |
+| `MODEL_TIMEOUT_S` | no | Seconds for one model answer, thinking included. Gemini ends the answer at this deadline, and the client waits no longer for any streamed chunk of it, the first one included. Default: 300. |
+| `MODEL_ATTEMPTS` | no | Tries per model call, the first one included, before the fallback model. Default: 2. |
+| `MODEL_MAX_OUTPUT_TOKENS` | no | Output tokens per model call, thinking included. Default: 65536. |
+| `AGENT_MAX_SAVED_REPORTS` | no | Reports saved in one turn. Default: 5. |
+| `REPORT_MAX_TITLE_CHARS` | no | Longest report title. Default: 200. |
+| `REPORT_MAX_BODY_CHARS` | no | Longest report text. Default: 100000. |
+| `REPORT_MAX_LISTED` | no | Reports listed to the model at once; the total is always given. Default: 200. |
+| `DELETION_MAX_SHOWN` | no | Reports shown before a deletion; the count is always given. Default: 20. |
 
 On the free tier `gemini-4-hydrogen` allows 20 requests a day. After that every call to it
-fails with a 429, the fallback model answers, and each question takes a few seconds longer.
-The traces show this. With a paid key, or with `GEMINI_MODEL=gemini-3.5-flash-lite`, it does
-not happen.
+fails with a 429, is retried once and then the fallback model answers, so each model call
+takes a second or two longer. The traces show this. With a paid key, or with
+`GEMINI_MODEL=gemini-3.5-flash-lite`, it does not happen.
 
 ## Commands
 
@@ -67,8 +76,8 @@ brands are in the data. Then you ask questions in plain language.
 
 You can ask it to save a report, to list your reports and to delete them, for example
 "Delete all reports mentioning Diesel" or "Delete all the reports we made in this
-conversation". Nothing is deleted before you agree. The chat shows the reports, waits for
-your `y`, and only then are exactly the reports it showed deleted:
+conversation". Nothing is deleted before you agree. The chat shows the reports (the first 20
+and the count, if there are more), waits for your `y`, and only then are those reports deleted:
 
 ```text
 > Delete all reports mentioning Diesel
@@ -98,7 +107,9 @@ Langfuse SDK. Emails, phone numbers, the API key and the project id are removed 
 trace leaves the process.
 
 Without Langfuse keys the chat starts [langfuse-lite](https://github.com/langfuse/langfuse-lite),
-a local Langfuse that keeps everything in one SQLite file, `data/langfuse.db`. Nothing leaves
+a local Langfuse that keeps everything in one SQLite file, `data/langfuse.db`. While the chat
+runs, its web viewer is open on a local address that the chat prints at the start
+(`Traces: http://127.0.0.1:...`). Nothing leaves
 your machine. The file keeps every prompt, so it grows by a few megabytes per long
 conversation; delete it to start over. Read the traces back with its own commands:
 
@@ -151,7 +162,70 @@ says so in one line and works without traces.
 
 ## Example run
 
-To be added.
+A real conversation as `chloe`, who manages Polo Ralph Lauren (2026-11-28, answer shortened):
+
+```text
+$ uv run retail-agent chat --user chloe
+Checking access to the data...
+Retail Analyst Agent. Signed in as Chloe Nguyen, Brand manager. Scope: Polo Ralph Lauren. Type
+'exit' to quit.
+> What were my top 3 products by revenue in 2025?
+Your top 3 products by revenue in 2025 (for your brands, Polo Ralph Lauren) were:
+
+ 1 Polo Ralph Lauren Custom-Fit Big Pony Flag Rugby — $375.00
+ 2 Polo Ralph Lauren Mens Slim-fit 5-pocket Chino Pants Boating Kahki — $358.00
+ 3 Lauren Jeans Co By Ralph Lauren Women's Pullover Designer Knit Sweater Black — $307.84
+
+ • Revenue definition: the sum of sale_price across all order_items created in 2025.
+ • For the Chino Pants, 1 item was cancelled and 1 returned. Without them it drops below
+   the Down Puffer Reversible Vest ($299.96).
+> Save this as a report
+I have saved the report to your library.
+ • Title: Top 3 Products by Revenue in 2025 (Polo Ralph Lauren)
+ • Sections included: Summary, Findings, Action items, Data used
+> Delete all reports mentioning Polo
+  1. Top 3 Products by Revenue in 2025 (Polo Ralph Lauren) (2026-11-28)
+Delete this report? [y/N] y
+The report "Top 3 Products by Revenue in 2025 (Polo Ralph Lauren)" has been deleted.
+> exit
+```
+
+The numbers change as the public dataset is updated.
+
+## Tests
+
+```bash
+uv run pytest
+```
+
+465 tests, about 3 seconds. They run on fakes and need no Google account.
+
+## Code style
+
+```bash
+uv run ruff format && uv run ruff check && uv run pyright && uv run pytest
+```
+
+- Formatting and imports: `ruff format` and `ruff check`, line length 100. Types: `pyright`, strict
+  for `src`. Layers: `import-linter`, checked by `tests/test_architecture.py`.
+- A function reads in paragraphs, as PEP 8 asks ("blank lines in functions, sparingly, to indicate
+  logical sections"): guard clauses, then a blank line; each step of the work; a blank line before
+  the final `return` that follows a block. A function that is one call needs none.
+- A comment says why, not what. Ready library features come before own code.
+
+## Known limits
+
+- Limits and the time limit per turn start again after a deletion confirmation.
+- Report dates are in UTC.
+- The PII mask does not look at column names and aliases, only at values.
+- A phone number followed by a date may hide the year as part of the number.
+- Age, city and similar fields can single out a customer; see section 5.2 of the design.
+- langfuse-lite is new and was tested on macOS only. Two chats at once on one `langfuse.db` were
+  not tested.
+- Ctrl+C closes the chat; at the deletion question it means "no".
+- Ctrl+C during an answer also reaches the local trace viewer, so the trace of that last turn
+  is lost.
+- When a turn fails, the agent forgets the conversation so far and says so.
 
 ## Documentation
 

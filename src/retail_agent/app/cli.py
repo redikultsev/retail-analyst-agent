@@ -5,13 +5,13 @@ from typing import Annotated, NoReturn
 import typer
 
 from retail_agent.adapters.profile_repository import ProfileError
-from retail_agent.adapters.report_repository import ReportsUnavailable
 from retail_agent.app.sql_report import print_outcome
 from retail_agent.config import ConfigError, Settings, load_settings
 from retail_agent.di import build_chat, build_console, build_profile_repository, build_warehouse
 from retail_agent.domain.policy import Brands, describe
 from retail_agent.domain.profile import Profile
-from retail_agent.query.startup_check import WarehouseNotReady, verify
+from retail_agent.domain.report import ReportsUnavailable
+from retail_agent.query.startup_check import WarehouseNotReady, missing_brands
 from retail_agent.query.warehouse import Refused, Warehouse
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
@@ -32,14 +32,17 @@ def chat(user: User) -> None:
     settings = _settings()
     profile = _profile(settings, user)
     _log_to_file(settings)
+
     warehouse = build_warehouse(settings, profile)
     missing = _missing_brands(warehouse)
     if missing:
         typer.echo(f"Warning: brands not found in the data: {describe(Brands(missing))}.")
+
     try:
         session = build_chat(settings, profile, warehouse)
     except ReportsUnavailable as error:
         _fail(str(error))
+
     asyncio.run(session.run())
 
 
@@ -92,7 +95,7 @@ def _log_to_file(settings: Settings) -> None:
 def _missing_brands(warehouse: Warehouse) -> frozenset[str]:
     typer.echo("Checking access to the data...")
     try:
-        return asyncio.run(verify(warehouse))
+        return asyncio.run(missing_brands(warehouse))
     except WarehouseNotReady as error:
         _fail(f"{error} {SETUP_HINT}" if error.unreachable else str(error))
 

@@ -1,4 +1,3 @@
-import sqlite3
 from decimal import Decimal
 
 import pytest
@@ -6,9 +5,9 @@ from fakes import BrokenModel, FakeExecutor, FakeTracer, ScriptedModel, brands
 from langchain_core.messages import AIMessage
 from typer.testing import CliRunner
 
-from retail_agent.adapters.report_repository import ReportsUnavailable
 from retail_agent.app.cli import app
 from retail_agent.domain.policy import Policy
+from retail_agent.domain.report import ReportsUnavailable
 from retail_agent.query.query_executor import Fetched, QueryRejected
 from retail_agent.query.warehouse import Warehouse
 
@@ -21,7 +20,7 @@ def warehouse(monkeypatch):
         def build(settings, profile):
             return Warehouse(
                 executor,
-                Policy(scope=profile.scope),
+                Policy(scope=profile.scope, row_limit=500),
                 max_bytes=1_000_000,
                 max_result_chars=20_000,
                 secrets=(),
@@ -245,7 +244,9 @@ def test_unusable_report_database_is_reported_without_a_traceback(
     required_env, warehouse, monkeypatch
 ):
     def broken(database):
-        raise ReportsUnavailable(database, sqlite3.OperationalError("database is locked"))
+        raise ReportsUnavailable(
+            f"Cannot use the report database at {database}: database is locked."
+        )
 
     monkeypatch.setattr("retail_agent.di.ReportRepository", broken)
 

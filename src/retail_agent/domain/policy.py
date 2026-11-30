@@ -14,7 +14,7 @@ class Brands:
 @dataclass(frozen=True)
 class Policy:
     scope: AllBrands | Brands
-    row_limit: int = 500
+    row_limit: int
 
     def __post_init__(self) -> None:
         if self.row_limit < 1:

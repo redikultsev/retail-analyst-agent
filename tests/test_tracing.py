@@ -12,7 +12,7 @@ from langchain_core.messages import AIMessage
 from retail_agent.adapters.langfuse_tracing import LangfuseTracer, NoTracer
 from retail_agent.adapters.report_repository import ReportRepository
 from retail_agent.agent.langchain_agent import LangChainAgent
-from retail_agent.agent.report_tools import DELETE_REPORTS, report_tools
+from retail_agent.agent.report_tools import DELETE_REPORTS, ReportLimits, report_tools
 from retail_agent.agent.sql_tool import RUN_SQL, sql_tool
 from retail_agent.app.chat import TRACING_OFF, Chat
 from retail_agent.config import Settings
@@ -21,6 +21,7 @@ from retail_agent.domain.policy import Policy
 from retail_agent.query.warehouse import Warehouse
 
 API_KEY = "test-key"
+LIMITS = ReportLimits(max_title_chars=200, max_body_chars=10_000, max_listed=50)
 PROJECT = "acme-analytics"
 
 
@@ -32,7 +33,7 @@ def settings_in(folder: Path, **extra: Any) -> Settings:
 def agent(model, tracer, reports) -> LangChainAgent:
     warehouse = Warehouse(
         FakeExecutor(),
-        Policy(scope=BEN.scope),
+        Policy(scope=BEN.scope, row_limit=500),
         max_bytes=1_000_000,
         max_result_chars=20_000,
         secrets=(),
@@ -40,7 +41,7 @@ def agent(model, tracer, reports) -> LangChainAgent:
     return LangChainAgent(
         model,
         ScriptedModel([]),
-        [sql_tool(warehouse), *report_tools(reports, "ben", "talk-1")],
+        [sql_tool(warehouse), *report_tools(reports, "ben", "talk-1", LIMITS)],
         "You are a retail analyst.",
         max_model_calls=10,
         max_tool_calls={RUN_SQL: 6, DELETE_REPORTS: 1},
@@ -62,8 +63,8 @@ class Recorded:
             subprocess.run(command, capture_output=True, text=True, check=True).stdout
         )
 
-    def questions(self) -> list[dict[str, Any]]:
-        return self.rows("SELECT * FROM observations WHERE name = 'question' ORDER BY start_time")
+    def turns(self) -> list[dict[str, Any]]:
+        return self.rows("SELECT * FROM observations WHERE name = 'turn' ORDER BY start_time")
 
     def steps(self, question: dict[str, Any], kind: str) -> list[dict[str, Any]]:
         return self.rows(
@@ -74,7 +75,7 @@ class Recorded:
 
 @pytest.fixture(scope="module")
 def recorded(tmp_path_factory) -> Recorded:
-    """One chat with three questions: a refused then a good query, a deletion, and a failure."""
+    """One chat with three turns: a refused then a good query, a deletion, and a failure."""
     folder = tmp_path_factory.mktemp("data")
     settings = settings_in(folder)
     tracer = build_tracer(settings, "ben", "talk-1")
@@ -92,20 +93,22 @@ def recorded(tmp_path_factory) -> Recorded:
     )
     messages = ["my email is anna@example.com", "delete the report", "one more question"]
     terminal = FakeTerminal(messages, confirm=True)
-    asyncio.run(Chat(agent(model, tracer, reports), terminal, BEN, tracer).run())
+    asyncio.run(
+        Chat(agent(model, tracer, reports), terminal, BEN, tracer, deletion_max_shown=20).run()
+    )
     return Recorded(settings, tracer)
 
 
 def test_every_question_is_one_trace_with_the_person_and_the_conversation(recorded) -> None:
-    questions = recorded.questions()
+    turns = recorded.turns()
 
-    assert len(questions) == 3
-    assert {(q["user_id"], q["session_id"]) for q in questions} == {("ben", "talk-1")}
-    assert len({q["trace_id"] for q in questions}) == 3
+    assert len(turns) == 3
+    assert {(t["user_id"], t["session_id"]) for t in turns} == {("ben", "talk-1")}
+    assert len({t["trace_id"] for t in turns}) == 3
 
 
 def test_queries_are_recorded_with_what_the_warehouse_answered(recorded) -> None:
-    refused, good = recorded.steps(recorded.questions()[0], "TOOL")
+    refused, good = recorded.steps(recorded.turns()[0], "TOOL")
 
     assert (refused["name"], good["name"]) == ("run_sql", "run_sql")
     assert "denied" in refused["output"]
@@ -113,11 +116,11 @@ def test_queries_are_recorded_with_what_the_warehouse_answered(recorded) -> None
 
 
 def test_model_calls_are_recorded(recorded) -> None:
-    assert len(recorded.steps(recorded.questions()[0], "GENERATION")) == 3
+    assert len(recorded.steps(recorded.turns()[0], "GENERATION")) == 3
 
 
 def test_a_deletion_with_its_confirmation_is_one_trace(recorded) -> None:
-    asked, deleted = recorded.steps(recorded.questions()[1], "TOOL")
+    asked, deleted = recorded.steps(recorded.turns()[1], "TOOL")
 
     assert (asked["name"], deleted["name"]) == ("delete_reports", "delete_reports")
     assert asked["level"] == "DEFAULT"
@@ -125,7 +128,7 @@ def test_a_deletion_with_its_confirmation_is_one_trace(recorded) -> None:
 
 
 def test_a_failed_question_is_marked_as_an_error(recorded) -> None:
-    answered, _, failed = recorded.questions()
+    answered, _, failed = recorded.turns()
 
     assert answered["level"] == "DEFAULT"
     assert (failed["level"], failed["output"]) == ("ERROR", None)
@@ -135,7 +138,7 @@ def test_a_failed_question_is_marked_as_an_error(recorded) -> None:
 def test_personal_data_and_secrets_never_reach_the_database(recorded) -> None:
     stored = b"".join(file.read_bytes() for file in recorded.database.parent.glob("langfuse.db*"))
 
-    assert "my email is [email hidden]" in recorded.questions()[0]["input"]
+    assert "my email is [email hidden]" in recorded.turns()[0]["input"]
     for secret in (b"anna@example.com", API_KEY.encode(), PROJECT.encode()):
         assert secret not in stored
 
@@ -158,7 +161,7 @@ async def test_chat_works_without_tracing_when_the_local_langfuse_does_not_start
     terminal = FakeTerminal(["monthly revenue"])
 
     model = ScriptedModel([AIMessage("Revenue is up.")])
-    await Chat(agent(model, tracer, reports), terminal, BEN, tracer).run()
+    await Chat(agent(model, tracer, reports), terminal, BEN, tracer, deletion_max_shown=20).run()
 
     assert isinstance(tracer, NoTracer)
     assert terminal.shown[1:] == [TRACING_OFF, "Revenue is up."]
@@ -204,7 +207,7 @@ async def test_secrets_inside_an_error_text_never_reach_the_database(tmp_path, r
         callbacks=tracer.callbacks(),
     )
 
-    await Chat(failing, FakeTerminal(["hello"]), BEN, tracer).run()
+    await Chat(failing, FakeTerminal(["hello"]), BEN, tracer, deletion_max_shown=20).run()
 
     stored = b"".join(file.read_bytes() for file in tmp_path.glob("langfuse.db*"))
     assert b"bad key" in stored
