@@ -23,7 +23,12 @@ def one_line(text: str) -> str:
     return " ".join(text.split())
 
 
-def error_for_model(detail: str, secrets: tuple[str, ...]) -> str:
+def short_error(detail: str, secrets: tuple[str, ...]) -> str:
+    """A short error text that may leave the process: for the model and for traces.
+
+    Links may carry the project id, and positions like `at [1:23]` point into the rewritten
+    SQL, not the one the model wrote, so both are dropped.
+    """
     text = QUERY_POSITION.sub("", URL.sub("", detail))
     return one_line(redact(text, secrets))[:MAX_ERROR_CHARS]
 

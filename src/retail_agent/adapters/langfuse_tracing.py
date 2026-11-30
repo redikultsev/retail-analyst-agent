@@ -21,7 +21,7 @@ from langfuse.types import (
 )
 
 from retail_agent.domain.pii import PiiMask
-from retail_agent.query.sanitize import error_for_model, redact
+from retail_agent.query.sanitize import redact, short_error
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +65,7 @@ class CleanCallbackHandler(CallbackHandler):
         self, error: BaseException
     ) -> tuple[Literal["DEFAULT", "ERROR"], str]:
         level, message = super()._get_error_level_and_status_message(error)
-        return level, PiiMask().hide(error_for_model(message, self._secrets))
+        return level, PiiMask().hide(short_error(message, self._secrets))
 
 
 class LangfuseTurn:

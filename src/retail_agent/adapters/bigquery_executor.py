@@ -46,7 +46,7 @@ class BigQueryExecutor:
         return bigquery.Client(project=self._project)
 
     def _estimate_bytes(self, sql: str) -> int:
-        with _bad_request_as_query_error():
+        with _bigquery_errors_as_query_errors():
             job = self._client.query(
                 sql,
                 job_config=bigquery.QueryJobConfig(dry_run=True),
@@ -73,7 +73,7 @@ class BigQueryExecutor:
             job_timeout_ms=int((self._timeout_s + SERVER_STOP_MARGIN_S) * 1000),
         )
 
-        with _bad_request_as_query_error():
+        with _bigquery_errors_as_query_errors():
             rows = self._client.query_and_wait(
                 sql,
                 job_config=config,
@@ -91,16 +91,20 @@ class BigQueryExecutor:
 
 
 @contextmanager
-def _bad_request_as_query_error() -> Generator[None]:
+def _bigquery_errors_as_query_errors() -> Generator[None]:
+    """BigQuery reports the query's own faults and other failures alike, as a 400 error.
+
+    `reason` tells them apart: an invalid query or the billed-bytes cap becomes our own
+    exception, and anything else stays as it is.
+    """
     try:
         yield
     except api.BadRequest as error:
         first = error.errors[0] if error.errors else None
+        # Other Google errors can carry details of another shape than a dict.
         cause: dict[str, str] = first if isinstance(first, dict) else {}
-        reason = cause.get("reason")
-
-        if reason == "bytesBilledLimitExceeded":
+        if cause.get("reason") == "bytesBilledLimitExceeded":
             raise QueryTooExpensive(str(error)) from error
-        if reason != "invalidQuery":
-            raise
-        raise QueryRejected(cause.get("message") or str(error)) from error
+        if cause.get("reason") == "invalidQuery":
+            raise QueryRejected(cause.get("message") or str(error)) from error
+        raise

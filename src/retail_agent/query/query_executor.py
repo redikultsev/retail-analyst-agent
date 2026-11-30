@@ -24,8 +24,9 @@ class QueryTooExpensive(Exception):
 class QueryExecutor(Protocol):
     """Runs guarded queries.
 
-    Raises QueryRejected when the warehouse refuses the query itself and TimeoutError
-    when `fetch` waits too long. Any other exception means the warehouse cannot be reached.
+    Raises QueryRejected when the warehouse refuses the query itself, QueryTooExpensive when
+    the billed-bytes cap stops it and TimeoutError when `fetch` waits too long. Any other
+    exception means the warehouse cannot be reached.
     """
 
     async def estimate_bytes(self, query: AllowedQuery) -> int: ...

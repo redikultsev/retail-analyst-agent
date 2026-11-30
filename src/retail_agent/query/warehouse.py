@@ -12,7 +12,7 @@ from retail_agent.query.query_executor import (
     QueryTooExpensive,
     Row,
 )
-from retail_agent.query.sanitize import error_for_log, error_for_model, strip_invisible
+from retail_agent.query.sanitize import error_for_log, short_error, strip_invisible
 from retail_agent.query.sql_guard import AllowedQuery, Rejected, check
 
 logger = logging.getLogger(__name__)
@@ -144,9 +144,7 @@ class Warehouse:
             estimate = await self._executor.estimate_bytes(query)
         except QueryRejected as rejected:
             text = str(rejected)
-            raise _Refuse(
-                "sql_error", error_for_model(text, self._secrets), detail=text
-            ) from rejected
+            raise _Refuse("sql_error", short_error(text, self._secrets), detail=text) from rejected
         except Exception as error:
             raise _Refuse("unavailable", detail=error) from error
 
