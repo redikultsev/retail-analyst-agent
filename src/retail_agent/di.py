@@ -129,7 +129,6 @@ def build_warehouse(settings: Settings, profile: Profile) -> Warehouse:
         executor,
         Policy(scope=profile.scope, row_limit=settings.result_max_rows),
         max_bytes=settings.query_max_bytes,
-        max_result_chars=settings.result_max_chars,
         secrets=settings.secrets,
     )
 

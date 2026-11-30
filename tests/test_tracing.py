@@ -35,7 +35,6 @@ def agent(model, tracer, reports) -> LangChainAgent:
         FakeExecutor(),
         Policy(scope=BEN.scope, row_limit=500),
         max_bytes=1_000_000,
-        max_result_chars=20_000,
         secrets=(),
     )
     return LangChainAgent(

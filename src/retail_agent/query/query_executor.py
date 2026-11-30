@@ -11,8 +11,6 @@ type Row = tuple[Cell, ...]
 class Fetched:
     columns: tuple[str, ...]
     rows: tuple[Row, ...]
-    bytes_processed: int | None
-    job_id: str | None = None
 
 
 class QueryRejected(Exception):

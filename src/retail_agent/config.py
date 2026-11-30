@@ -29,8 +29,7 @@ class Settings(BaseSettings):
     data_dir: Path = Path("data")
     query_max_bytes: PositiveInt = 10_000_000_000
     query_timeout_s: float = Field(default=120.0, ge=10, le=600)
-    result_max_chars: PositiveInt = 100_000
-    result_max_rows: PositiveInt = 2_000
+    result_max_rows: PositiveInt = 1_000
     gemini_model: str = "gemini-4-hydrogen"
     gemini_fallback_model: str = "gemini-3.5-flash-lite"
     agent_max_model_calls: PositiveInt = 30

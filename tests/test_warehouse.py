@@ -16,7 +16,7 @@ QUERY = "SELECT id, country FROM users"
 
 
 def fetched(*rows: Row) -> Fetched:
-    return Fetched(columns=("id", "country"), rows=rows, bytes_processed=2_048)
+    return Fetched(columns=("id", "country"), rows=rows)
 
 
 def failing(phase: str, failure: Exception) -> FakeExecutor:
@@ -29,14 +29,12 @@ async def run(
     policy: Policy = MANAGER,
     *,
     max_bytes: int = 1_000_000,
-    max_result_chars: int = 20_000,
     secrets: tuple[str, ...] = (PROJECT,),
 ) -> Answered | Refused:
     warehouse = Warehouse(
         executor,
         policy,
         max_bytes=max_bytes,
-        max_result_chars=max_result_chars,
         secrets=secrets,
     )
     return await warehouse.run(sql)
@@ -50,10 +48,6 @@ def answered(outcome: Answered | Refused) -> Answered:
 def refused(outcome: Answered | Refused) -> Refused:
     assert isinstance(outcome, Refused), outcome
     return outcome
-
-
-def size(rows: tuple[Row, ...]) -> int:
-    return sum(len(str(cell)) for row in rows for cell in row)
 
 
 # --- the guard decides first
@@ -80,10 +74,8 @@ async def test_rejected_query_never_reaches_the_executor(sql: str, status: str, 
     assert executor.estimates == []
     assert executor.fetches == []
     assert outcome.message == verdict.message
-    assert outcome.log.status == status
-    assert outcome.log.reject_code == code
-    assert outcome.log.original_sql == sql
-    assert outcome.log.executed_sql is None
+    assert outcome.status == status
+    assert outcome.detail == code
 
 
 async def test_executor_gets_the_guarded_sql_and_one_row_over_the_limit() -> None:
@@ -96,42 +88,23 @@ async def test_executor_gets_the_guarded_sql_and_one_row_over_the_limit() -> Non
     assert "Diesel" in guarded.sql
     assert executor.estimates == [guarded]
     assert executor.fetches == [(guarded, MANAGER.row_limit + 1)]
-    assert outcome.log.original_sql == QUERY
-    assert outcome.log.executed_sql == guarded.sql
+    assert not outcome.truncated
 
 
 # --- results
 
 
-async def test_answer_carries_columns_rows_and_a_log_record() -> None:
-    result = Fetched(
-        columns=("id", "country"),
-        rows=((1, "Japan"), (2, "Brasil")),
-        bytes_processed=2_048,
-        job_id="job-1",
-    )
+async def test_answer_carries_columns_and_rows() -> None:
+    outcome = answered(await run(FakeExecutor(fetch=fetched((1, "Japan"), (2, "Brasil")))))
 
-    outcome = answered(await run(FakeExecutor(fetch=result)))
-
-    assert outcome.columns == ("id", "country")
-    assert outcome.rows == ((1, "Japan"), (2, "Brasil"))
-    log = outcome.log
-    assert log.status == "ok"
-    assert log.row_count == 2
-    assert log.truncated is None
-    assert log.bytes_processed == 2_048
-    assert log.job_id == "job-1"
-    assert log.reject_code is None
-    assert log.detail is None
-    assert log.elapsed_ms >= 0
+    assert outcome == Answered(("id", "country"), ((1, "Japan"), (2, "Brasil")), truncated=False)
 
 
-async def test_zero_rows_is_an_answer_with_status_no_data() -> None:
+async def test_zero_rows_is_an_empty_answer() -> None:
     outcome = answered(await run(FakeExecutor(fetch=fetched())))
 
     assert outcome.rows == ()
     assert outcome.columns == ("id", "country")
-    assert outcome.log.status == "no_data"
 
 
 async def test_rows_over_the_limit_are_cut_and_marked() -> None:
@@ -140,8 +113,7 @@ async def test_rows_over_the_limit_are_cut_and_marked() -> None:
     outcome = answered(await run(FakeExecutor(fetch=fetched(*rows))))
 
     assert outcome.rows == rows[: MANAGER.row_limit]
-    assert outcome.log.truncated == "rows"
-    assert outcome.log.row_count == MANAGER.row_limit
+    assert outcome.truncated
 
 
 async def test_exactly_the_limit_is_not_marked_as_cut() -> None:
@@ -150,30 +122,7 @@ async def test_exactly_the_limit_is_not_marked_as_cut() -> None:
     outcome = answered(await run(FakeExecutor(fetch=fetched(*rows))))
 
     assert outcome.rows == rows
-    assert outcome.log.truncated is None
-
-
-async def test_result_over_the_size_cap_loses_trailing_rows() -> None:
-    rows = tuple((n, "x" * 100) for n in range(50))
-
-    outcome = answered(
-        await run(FakeExecutor(fetch=fetched(*rows)), policy=CEO, max_result_chars=1_000)
-    )
-
-    assert 0 < len(outcome.rows) < 50
-    assert outcome.rows == rows[: len(outcome.rows)]
-    assert size(outcome.rows) <= 1_000
-    assert outcome.log.truncated == "size"
-    assert outcome.log.row_count == len(outcome.rows)
-
-
-async def test_single_row_over_the_size_cap_is_refused() -> None:
-    executor = FakeExecutor(fetch=fetched((1, "x" * 5_000)))
-
-    outcome = refused(await run(executor, max_result_chars=1_000))
-
-    assert outcome.log.status == "too_large"
-    assert "xxx" not in outcome.message
+    assert not outcome.truncated
 
 
 async def test_control_characters_are_stripped_from_text_cells() -> None:
@@ -202,7 +151,6 @@ async def test_column_names_and_struct_keys_are_cleaned_too() -> None:
     result = Fetched(
         columns=("id\x1b[2J", "item"),
         rows=((1, {"na\x00me": "shirt"}),),
-        bytes_processed=None,
     )
 
     outcome = answered(await run(FakeExecutor(fetch=result)))
@@ -232,7 +180,7 @@ async def test_compile_error_from_the_dry_run_reaches_the_model_cleaned() -> Non
     outcome = refused(await run(executor))
 
     assert executor.fetches == []
-    assert outcome.log.status == "sql_error"
+    assert outcome.status == "sql_error"
     assert "Unrecognized name: nope" in outcome.message
     assert "[1:8]" not in outcome.message
     assert "https://" not in outcome.message
@@ -248,11 +196,10 @@ async def test_error_text_from_the_real_run_never_reaches_the_model() -> None:
 
     outcome = refused(await run(executor))
 
-    assert outcome.log.status == "runtime_error"
+    assert outcome.status == "runtime_error"
     assert "LEAK" not in outcome.message
     assert "China" not in outcome.message
-    assert outcome.log.detail == "LEAK:36/China"
-    assert outcome.log.executed_sql is not None
+    assert outcome.detail == "LEAK:36/China"
 
 
 async def test_query_estimated_over_the_byte_budget_is_not_executed() -> None:
@@ -261,19 +208,19 @@ async def test_query_estimated_over_the_byte_budget_is_not_executed() -> None:
     outcome = refused(await run(executor, max_bytes=1_000_000))
 
     assert executor.fetches == []
-    assert outcome.log.status == "too_expensive"
+    assert outcome.status == "too_expensive"
 
 
 async def test_slow_query_is_refused_as_a_timeout() -> None:
     outcome = refused(await run(FakeExecutor(fetch=TimeoutError())))
 
-    assert outcome.log.status == "timeout"
+    assert outcome.status == "timeout"
 
 
 async def test_slow_estimate_is_a_warehouse_problem_not_a_slow_query() -> None:
     outcome = refused(await run(FakeExecutor(estimate=TimeoutError())))
 
-    assert outcome.log.status == "unavailable"
+    assert outcome.status == "unavailable"
 
 
 @pytest.mark.parametrize("phase", ["estimate", "fetch"])
@@ -287,9 +234,9 @@ async def test_any_other_error_is_a_refusal_with_its_own_text_in_the_log(
 
     assert not caplog.records
 
-    assert outcome.log.status == "unavailable"
+    assert outcome.status == "unavailable"
     assert "access denied" not in outcome.message
-    assert outcome.log.detail == "PermissionError: access denied in projects/[redacted]"
+    assert outcome.detail == "PermissionError: access denied in projects/[redacted]"
 
 
 async def test_bug_in_our_own_code_is_refused_and_logged_with_its_traceback(
@@ -303,8 +250,8 @@ async def test_bug_in_our_own_code_is_refused_and_logged_with_its_traceback(
     with caplog.at_level(logging.ERROR):
         outcome = refused(await run(FakeExecutor()))
 
-    assert outcome.log.status == "unavailable"
-    assert outcome.log.detail == "TypeError: our own bug"
+    assert outcome.status == "unavailable"
+    assert outcome.detail == "TypeError: our own bug"
     assert caplog.records[0].exc_info
 
 
@@ -315,8 +262,8 @@ async def test_bug_in_our_own_code_is_refused_and_logged_with_its_traceback(
 async def test_log_detail_is_always_one_line(error: Exception) -> None:
     outcome = refused(await run(FakeExecutor(estimate=error)))
 
-    assert outcome.log.detail is not None
-    assert outcome.log.detail.endswith("no project Location: None")
+    assert outcome.detail is not None
+    assert outcome.detail.endswith("no project Location: None")
 
 
 async def test_compile_error_without_usable_text_is_still_a_sql_error() -> None:
@@ -324,7 +271,7 @@ async def test_compile_error_without_usable_text_is_still_a_sql_error() -> None:
 
     outcome = refused(await run(executor))
 
-    assert outcome.log.status == "sql_error"
+    assert outcome.status == "sql_error"
     assert outcome.message
 
 
@@ -334,7 +281,7 @@ async def test_empty_secret_changes_nothing() -> None:
     outcome = refused(await run(executor, secrets=("",)))
 
     assert outcome.message == "Unrecognized name: nope"
-    assert outcome.log.detail == "Unrecognized name: nope"
+    assert outcome.detail == "Unrecognized name: nope"
 
 
 async def test_guard_crash_is_fixable_and_has_its_own_code(
@@ -347,18 +294,8 @@ async def test_guard_crash_is_fixable_and_has_its_own_code(
 
     outcome = refused(await run(FakeExecutor()))
 
-    assert outcome.log.status == "sql_error"
-    assert outcome.log.reject_code == "guard_error"
-
-
-async def test_refusal_for_an_oversized_row_is_not_marked_as_truncated() -> None:
-    rows = tuple((n, "x" * 5_000) for n in range(MANAGER.row_limit + 1))
-
-    outcome = refused(await run(FakeExecutor(fetch=fetched(*rows)), max_result_chars=1_000))
-
-    assert outcome.log.status == "too_large"
-    assert outcome.log.truncated is None
-    assert outcome.log.detail == "one row is longer than 1000 characters"
+    assert outcome.status == "sql_error"
+    assert outcome.detail == "guard_error"
 
 
 async def test_every_refusal_is_logged_with_its_cause(caplog: pytest.LogCaptureFixture) -> None:
@@ -403,4 +340,4 @@ async def test_email_in_a_runtime_error_is_hidden_in_the_log_record() -> None:
     outcome = await run(FakeExecutor(fetch=failure), policy=CEO)
 
     assert isinstance(outcome, Refused)
-    assert outcome.log.detail == "Bad int64 value: [email hidden]"
+    assert outcome.detail == "Bad int64 value: [email hidden]"

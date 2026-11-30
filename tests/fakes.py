@@ -31,7 +31,7 @@ class FakeExecutor:
         fetch: Fetched | Exception | None = None,
     ) -> None:
         self._estimate = estimate
-        self._fetched = fetch or Fetched(("id", "country"), ((1, "Japan"),), 2_048)
+        self._fetched = fetch or Fetched(("id", "country"), ((1, "Japan"),))
         self.estimates: list[AllowedQuery] = []
         self.fetches: list[tuple[AllowedQuery, int]] = []
 
@@ -168,7 +168,7 @@ def tool_calls(*calls: tuple[str, dict[str, Any], int]) -> AIMessage:
 
 
 def brands(*names: str) -> Fetched:
-    return Fetched(columns=("brand",), rows=tuple((name,) for name in names), bytes_processed=1_024)
+    return Fetched(columns=("brand",), rows=tuple((name,) for name in names))
 
 
 class FakeTerminal:

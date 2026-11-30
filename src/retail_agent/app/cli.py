@@ -75,6 +75,8 @@ def _log_to_file(settings: Settings) -> None:
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
         force=True,
     )
+    # sqlglot warns about statements it cannot parse; the guard refuses them anyway.
+    logging.getLogger("sqlglot").setLevel(logging.ERROR)
 
 
 def _missing_brands(warehouse: Warehouse) -> frozenset[str]:

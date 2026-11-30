@@ -18,14 +18,14 @@ async def missing_brands(warehouse: Warehouse) -> frozenset[str]:
 
     outcome = await warehouse.run(BRANDS_QUERY)
     if isinstance(outcome, Refused):
-        detail = outcome.log.detail
+        detail = outcome.detail
         cause = f": {detail.rstrip('.')}" if detail else ""
         raise WarehouseNotReady(
-            f"The data warehouse is not ready ({outcome.log.status}){cause}.",
-            unreachable=outcome.log.status == "unavailable",
+            f"The data warehouse is not ready ({outcome.status}){cause}.",
+            unreachable=outcome.status == "unavailable",
         )
 
-    if isinstance(scope, AllBrands) or outcome.log.truncated:
+    if isinstance(scope, AllBrands) or outcome.truncated:
         return frozenset()
 
     present = {row[0] for row in outcome.rows}

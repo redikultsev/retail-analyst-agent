@@ -87,8 +87,6 @@ class BigQueryExecutor:
             return Fetched(
                 columns=tuple(field.name for field in rows.schema),
                 rows=tuple(tuple(row.values()) for row in rows),
-                bytes_processed=rows.total_bytes_processed,
-                job_id=rows.job_id,
             )
 
 

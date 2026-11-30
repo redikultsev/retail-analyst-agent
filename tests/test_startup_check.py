@@ -13,7 +13,6 @@ def warehouse(executor: FakeExecutor, scope: AllBrands | Brands, row_limit: int 
         executor,
         Policy(scope=scope, row_limit=row_limit),
         max_bytes=1_000_000,
-        max_result_chars=20_000,
         secrets=(),
     )
 

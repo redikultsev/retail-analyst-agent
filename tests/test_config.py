@@ -71,8 +71,7 @@ def test_query_and_result_limits_have_defaults(required_env):
 
     assert settings.query_max_bytes == 10_000_000_000
     assert settings.query_timeout_s == 120
-    assert settings.result_max_chars == 100_000
-    assert settings.result_max_rows == 2_000
+    assert settings.result_max_rows == 1_000
 
 
 def test_limits_can_be_changed(required_env, monkeypatch):
@@ -85,9 +84,7 @@ def test_limits_can_be_changed(required_env, monkeypatch):
     assert settings.query_timeout_s == 45.5
 
 
-@pytest.mark.parametrize(
-    "name", ["QUERY_MAX_BYTES", "QUERY_TIMEOUT_S", "RESULT_MAX_CHARS", "RESULT_MAX_ROWS"]
-)
+@pytest.mark.parametrize("name", ["QUERY_MAX_BYTES", "QUERY_TIMEOUT_S", "RESULT_MAX_ROWS"])
 @pytest.mark.parametrize("value", ["0", "-1", "many"])
 def test_limit_that_is_not_a_positive_number_is_named(required_env, monkeypatch, name, value):
     monkeypatch.setenv(name, value)

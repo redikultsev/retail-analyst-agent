@@ -37,8 +37,7 @@ Fill in `.env`:
 | `DATA_DIR` | no | Folder for the local database. Default: `./data`. |
 | `QUERY_MAX_BYTES` | no | How much data one query may read. Default: 10 GB. |
 | `QUERY_TIMEOUT_S` | no | How long one query may run, 10 to 600 seconds. Default: 120. |
-| `RESULT_MAX_ROWS` | no | Rows kept from one result. Default: 2000. |
-| `RESULT_MAX_CHARS` | no | Characters kept from one result. Default: 100000. |
+| `RESULT_MAX_ROWS` | no | Rows kept from one result; the model is told when there were more. Default: 1000. |
 | `GEMINI_MODEL` | no | The Gemini model. Default: `gemini-4-hydrogen`. |
 | `GEMINI_FALLBACK_MODEL` | no | The model used when the first one fails. Default: `gemini-3.5-flash-lite`. |
 | `AGENT_MAX_MODEL_CALLS` | no | Model calls for one turn. Default: 30. |
@@ -189,7 +188,7 @@ The numbers change as the public dataset is updated.
 uv run pytest
 ```
 
-467 tests, about 3 seconds. They run on fakes and need no Google account.
+460 tests, about 3 seconds. They run on fakes and need no Google account.
 
 ## Code style
 

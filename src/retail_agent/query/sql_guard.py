@@ -18,9 +18,6 @@ from retail_agent.domain.schema import (
 )
 
 logger = logging.getLogger(__name__)
-logging.getLogger("sqlglot").addFilter(
-    lambda record: "Falling back to parsing as a 'Command'" not in record.getMessage()
-)
 
 DIALECT = "bigquery"
 BUILTIN_NAMESPACES = frozenset({"HLL_COUNT"})
@@ -85,7 +82,6 @@ def check(sql: str, policy: Policy) -> AllowedQuery | Rejected:
 
 
 def _parse(sql: str) -> exp.Query:
-    unparsable = _Reject("sql_error", f"{UNPARSABLE}.")
     try:
         statements = [s for s in sqlglot.parse(sql, read=DIALECT) if s is not None]
     except ParseError as error:
@@ -93,10 +89,10 @@ def _parse(sql: str) -> exp.Query:
         where = f"near line {place['line']}, column {place['col']}"
         raise _Reject("sql_error", f"{UNPARSABLE} {where}.") from None
     except SqlglotError:
-        raise unparsable from None
+        raise _Reject("sql_error", f"{UNPARSABLE}.") from None
 
     if not statements:
-        raise unparsable
+        raise _Reject("sql_error", f"{UNPARSABLE}.")
     if len(statements) > 1:
         raise _Reject("multiple_statements", "Send exactly one SELECT statement.")
 
@@ -104,7 +100,7 @@ def _parse(sql: str) -> exp.Query:
     if not isinstance(statement, exp.Query) or statement.find(exp.Into):
         raise _Reject("not_select", "Only SELECT statements are allowed.")
     if isinstance(statement, exp.Select) and not statement.expressions:
-        raise unparsable
+        raise _Reject("sql_error", f"{UNPARSABLE}.")
 
     return statement
 

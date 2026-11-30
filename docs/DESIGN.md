@@ -160,7 +160,7 @@ flowchart TB
     guard[1. SQL guard<br/>parse, check, rewrite]
     dry[2. Dry run<br/>a SELECT of our tables, under 10 GB]
     run[3. Run<br/>10 GB cap, 120 s timeout]
-    cut[4. Cut<br/>2,000 rows, 100,000 characters]
+    cut[4. Cut<br/>1,000 rows]
     mask[5. Mask<br/>emails and phones]
     ok([Rows as JSON])
     no([Refusal as JSON])
@@ -187,7 +187,7 @@ Then it rewrites the query. Ben manages Diesel and Joe's Jeans. The model forget
 FROM (SELECT <allowed columns> FROM products WHERE brand IN ('Diesel', 'Joe\'s Jeans')) AS products
 ```
 
-It does this for every table, and adds `LIMIT 2001` when there is no limit or it is above 2,000. Rows of other brands are not underneath, whatever the model writes on top.
+It does this for every table, and adds `LIMIT 1001` when there is no limit or it is above 1,000; the extra row shows that the result was cut. Rows of other brands are not underneath, whatever the model writes on top.
 
 **What the brand scope means for each table.** Customer and order data is visible only through purchases of in-scope products.
 
@@ -636,7 +636,7 @@ Built.
 | Runtime error (division by zero, bad cast) | Refusal with a hint to use `SAFE_` functions | Nothing, the answer comes after the fix |
 | Query too expensive or too slow | Refused before running, stopped by the byte cap, or cancelled at 120 s | An answer from a narrower query |
 | Temporary BigQuery job error (rate limit, backend error) | The job is restarted within the same 120 s | Nothing |
-| Result too large | Cut, the model is told it is not full | An aggregated answer |
+| Result over 1,000 rows | Cut to 1,000, the model is told it is not full | An aggregated answer |
 | BigQuery down | `unavailable`, the model is told not to retry | "The data warehouse cannot be reached" |
 | Main model fails or is out of quota | One retry, then the fallback model takes the call | The answer, a little later |
 | Main model sends no chunk for 5 minutes, or does not finish in 5 minutes | The client or Gemini stops the call; the fallback takes it | The answer, later |

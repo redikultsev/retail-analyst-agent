@@ -24,9 +24,9 @@ def sql_tool(warehouse: Warehouse) -> BaseTool:
 
 def tool_result(outcome: Answered | Refused, scope: AllBrands | Brands) -> str:
     if isinstance(outcome, Refused):
-        return json.dumps({"status": outcome.log.status, "message": outcome.message})
+        return json.dumps({"status": outcome.status, "message": outcome.message})
     result: dict[str, object] = {"columns": outcome.columns, "rows": outcome.rows}
-    if outcome.log.truncated:
+    if outcome.truncated:
         result["note"] = NOT_FULL
     if isinstance(scope, Brands):
         result["scope"] = f"{describe(scope)} only"

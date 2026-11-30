@@ -22,7 +22,6 @@ def agent(
         executor or FakeExecutor(),
         Policy(scope=BEN_SCOPE, row_limit=500),
         max_bytes=1_000_000,
-        max_result_chars=20_000,
         secrets=(),
     )
     return LangChainAgent(
@@ -62,7 +61,7 @@ async def test_the_models_sql_runs_under_the_users_brands() -> None:
 
 
 async def test_the_model_reads_the_result_as_json() -> None:
-    executor = FakeExecutor(fetch=Fetched(("name", "revenue"), (("Jeans", Decimal("120.50")),), 1))
+    executor = FakeExecutor(fetch=Fetched(("name", "revenue"), (("Jeans", Decimal("120.50")),)))
     model = ScriptedModel([sql_call("SELECT name FROM products"), AIMessage("done")])
 
     await agent(model, executor).reply("what sells best?")

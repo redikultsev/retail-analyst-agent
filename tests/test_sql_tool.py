@@ -1,23 +1,19 @@
 import json
 from decimal import Decimal
 
-import pytest
-
 from retail_agent.agent.sql_tool import tool_result
 from retail_agent.domain.policy import AllBrands, Brands
-from retail_agent.query.warehouse import Answered, QueryLog, Refused
+from retail_agent.query.warehouse import Answered, Refused
 
 BEN_SCOPE = Brands(frozenset({"Diesel", "Joe's Jeans"}))
 
 
-def answered(*rows, truncated=None) -> Answered:
-    log = QueryLog(original_sql="SELECT 1", status="ok" if rows else "no_data")
-    log.truncated = truncated
-    return Answered(("name", "revenue"), rows, log)
+def answered(*rows, truncated=False) -> Answered:
+    return Answered(("name", "revenue"), rows, truncated)
 
 
 def refused(status, message, detail=None) -> Refused:
-    return Refused(message, QueryLog(original_sql="SELECT 1", status=status, detail=detail))
+    return Refused(status, message, detail)
 
 
 def test_answer_lists_columns_and_rows() -> None:
@@ -36,9 +32,8 @@ def test_empty_result_has_no_rows() -> None:
     assert json.loads(tool_result(answered(), AllBrands()))["rows"] == []
 
 
-@pytest.mark.parametrize("cut", ["rows", "size"])
-def test_cut_result_says_it_is_not_the_full_result(cut) -> None:
-    result = json.loads(tool_result(answered(("Jeans", 1), truncated=cut), AllBrands()))
+def test_cut_result_says_it_is_not_the_full_result() -> None:
+    result = json.loads(tool_result(answered(("Jeans", 1), truncated=True), AllBrands()))
 
     assert "not the full result" in result["note"]
 

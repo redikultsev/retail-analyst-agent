@@ -72,7 +72,7 @@ async def test_estimate_rejects_anything_bigquery_does_not_call_a_select(
         await connect(client).estimate_bytes(QUERY)
 
 
-async def test_fetch_returns_columns_rows_bytes_and_the_job_id(connect: Connect) -> None:
+async def test_fetch_returns_columns_and_rows(connect: Connect) -> None:
     client = StubClient(rows=[(1, Decimal("9.99")), (2, None)])
 
     fetched = await connect(client).fetch(QUERY, max_rows=3)
@@ -80,8 +80,6 @@ async def test_fetch_returns_columns_rows_bytes_and_the_job_id(connect: Connect)
     assert fetched == Fetched(
         columns=("id", "price"),
         rows=((1, Decimal("9.99")), (2, None)),
-        bytes_processed=2_048,
-        job_id="job-1",
     )
     assert client.sent == [(QUERY.sql, False)]
 
