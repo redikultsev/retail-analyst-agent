@@ -118,13 +118,13 @@ uv run langfuse-lite observations --db data/langfuse.db
 ```
 
 ```text
-trace_id                          name      type  start                duration  obs  errors  tokens  cost
-dfd809fbb922c7a822cc586f515e9f2c  question  SPAN  2026-11-27 23:16:10  2.4s      9    1       1168    $0.00049
-d7842bd0db09d692bcc2dc7043328c05  question  SPAN  2026-11-27 23:16:04  6.6s      18   2       2131    $0.00075
+trace_id                          name  type  start                duration  obs  errors  tokens  cost
+41f05bd7758470868b1c286c04e21728  turn  SPAN  2026-11-30 04:27:48  5.0s      25   2       4091    $0.0013
+71e8229b0be7c72d7f78a79c030c29ab  turn  SPAN  2026-11-30 04:27:40  7.7s      21   1       4012    $0.0044
 ```
 
 ```bash
-uv run langfuse-lite tree d7842bd0 --io --db data/langfuse.db
+uv run langfuse-lite tree 41f05bd7 --io --db data/langfuse.db
 ```
 
 Shows one question step by step, with inputs and outputs. This is where you see why an answer
@@ -137,18 +137,18 @@ uv run langfuse-lite observations --level ERROR --db data/langfuse.db
 Lists only the steps that failed.
 
 ```bash
-uv run langfuse-lite sql "SELECT type, level, count(*) AS n, sum(input_usage) AS tokens_in, sum(output_usage) AS tokens_out, round(avg(latency_ms)) AS avg_ms FROM observations WHERE type IN ('GENERATION', 'TOOL') OR name = 'question' GROUP BY type, level" --db data/langfuse.db
+uv run langfuse-lite sql "SELECT type, level, count(*) AS n, sum(input_usage) AS tokens_in, sum(output_usage) AS tokens_out, round(avg(latency_ms)) AS avg_ms FROM observations WHERE type IN ('GENERATION', 'TOOL') OR name = 'turn' GROUP BY type, level" --db data/langfuse.db
 ```
 
 ```text
 type        level    n  tokens_in  tokens_out  avg_ms
-GENERATION  DEFAULT  3  3185       114         700
-GENERATION  ERROR    3                         1927
-SPAN        DEFAULT  2                         4523
-TOOL        DEFAULT  1                         1113
+GENERATION  DEFAULT  6  10339      717         1699
+GENERATION  ERROR    5                         1897
+SPAN        DEFAULT  3                         7274
+TOOL        DEFAULT  4                         509
 ```
 
-Gives the numbers: questions, model calls and how many failed, tool calls, tokens and time.
+Gives the numbers: turns, model calls and how many failed, tool calls, tokens and time.
 
 ```bash
 uv run langfuse-lite export --out traces.html --db data/langfuse.db
