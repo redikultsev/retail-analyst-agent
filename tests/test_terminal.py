@@ -78,3 +78,14 @@ def test_the_answer_is_typed_on_the_line_of_the_question(monkeypatch):
     RichTerminal(Console(file=output)).confirm("Delete this report?")
 
     assert output.getvalue() == "Delete this report? [y/N] "
+
+
+def test_a_draft_gives_way_to_the_finished_answer():
+    screen = StringIO()
+    terminal = RichTerminal(Console(file=screen, force_terminal=True, width=40))
+
+    terminal.show_draft("Revenue is")
+    terminal.show_draft("Revenue is up")
+    terminal.show_reply("Revenue is up 5%.")
+
+    assert screen.getvalue().count("Revenue is up 5%.") == 1

@@ -198,7 +198,7 @@ The numbers change as the public dataset is updated.
 uv run pytest
 ```
 
-465 tests, about 3 seconds. They run on fakes and need no Google account.
+467 tests, about 3 seconds. They run on fakes and need no Google account.
 
 ## Code style
 

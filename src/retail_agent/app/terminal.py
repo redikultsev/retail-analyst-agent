@@ -1,6 +1,7 @@
 from contextlib import suppress
 
 from rich.console import Console
+from rich.live import Live
 from rich.markdown import Markdown
 from rich.text import Text
 
@@ -12,8 +13,10 @@ YES_WORDS = frozenset({"y", "yes"})
 class RichTerminal:
     def __init__(self, console: Console) -> None:
         self._console = console
+        self._draft: Live | None = None
 
     def read(self) -> str | None:
+        self._stop_draft()
         while (line := self._read_line()) is not None:
             message = line.strip()
             if message.lower() in EXIT_WORDS:
@@ -23,14 +26,36 @@ class RichTerminal:
         return None
 
     def show(self, text: str) -> None:
+        self._stop_draft()
         print_plain(self._console, text)
 
+    def show_draft(self, markdown: str) -> None:
+        if self._draft is None:
+            self._draft = Live(console=self._console)
+            self._draft.start()
+        self._draft.update(Markdown(markdown))
+
     def show_reply(self, markdown: str) -> None:
-        self._console.print(Markdown(markdown))
+        if self._draft is None:
+            self._console.print(Markdown(markdown))
+            return
+
+        # The finished answer becomes the last frame, which stays on the screen in full.
+        self._draft.update(Markdown(markdown))
+        self._stop_draft()
 
     def confirm(self, question: str) -> bool:
+        self._stop_draft()
         answer = self._read_line(Text(f"{question} [y/N] "))
         return answer is not None and answer.strip().lower() in YES_WORDS
+
+    def close(self) -> None:
+        self._stop_draft()
+
+    def _stop_draft(self) -> None:
+        if self._draft is not None:
+            self._draft.stop()
+            self._draft = None
 
     def _read_line(self, prompt: str | Text = PROMPT) -> str | None:
         try:

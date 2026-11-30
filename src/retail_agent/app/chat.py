@@ -1,10 +1,10 @@
 import logging
 import signal
 import threading
+from collections.abc import Callable
 from contextlib import AbstractContextManager
 from typing import Protocol
 
-from retail_agent.domain.pii import mask_pii
 from retail_agent.domain.policy import describe
 from retail_agent.domain.profile import Profile
 from retail_agent.domain.report import DeletionRequest, ReportSummary
@@ -28,10 +28,15 @@ UNFINISHED_REPLY = (
 MAX_TITLE_CHARS = 80
 
 
-class Agent(Protocol):
-    async def reply(self, message: str) -> str | DeletionRequest: ...
+type OnDraft = Callable[[str], None]
 
-    async def resume(self, agreed: bool) -> str:
+
+class Agent(Protocol):
+    async def reply(self, message: str, on_draft: OnDraft) -> str | DeletionRequest:
+        """Answer a message. on_draft gets the answer so far each time it grows."""
+        ...
+
+    async def resume(self, agreed: bool, on_draft: OnDraft) -> str:
         """Continue after a deletion request with the person's answer."""
         ...
 
@@ -45,7 +50,15 @@ class ChatChannel(Protocol):
 
     def show(self, text: str) -> None: ...
 
-    def show_reply(self, markdown: str) -> None: ...
+    def show_draft(self, markdown: str) -> None:
+        """Show the answer as it is being written."""
+        ...
+
+    def show_reply(self, markdown: str) -> None:
+        """Show the finished answer in place of its draft."""
+        ...
+
+    def close(self) -> None: ...
 
     def confirm(self, question: str) -> bool:
         """Ask a yes-or-no question. Only a clear yes counts as agreement."""
@@ -100,6 +113,7 @@ class Chat:
             while (message := self._channel.read()) is not None:
                 await self._reply_to(message)
         finally:
+            self._channel.close()
             self._tracer.close()
 
     def _greet(self) -> None:
@@ -123,10 +137,10 @@ class Chat:
                 self._channel.show(FAILED_REPLY)
             else:
                 traced.answered(reply)
-                self._channel.show_reply(mask_pii(reply, "reply"))
+                self._channel.show_reply(reply)
 
     async def _answer(self, message: str) -> str:
-        outcome = await self._agent.reply(message)
+        outcome = await self._agent.reply(message, self._channel.show_draft)
         if isinstance(outcome, str):
             return outcome
 
@@ -135,7 +149,7 @@ class Chat:
             self._channel.show(NOTHING_DELETED)
 
         try:
-            return await self._agent.resume(agreed)
+            return await self._agent.resume(agreed, self._channel.show_draft)
         except Exception:
             # The person answered, so the reports may already be deleted. Saying only
             # "I could not answer that" would be wrong here.

@@ -1,13 +1,17 @@
-from collections.abc import Generator, Iterable
+import json
+import re
+from collections.abc import Generator, Iterable, Iterator
 from contextlib import contextmanager
 from typing import Any
+from uuid import uuid4
 
 from google.cloud.bigquery import SchemaField
 from google.cloud.bigquery.table import Row
 from langchain_core.exceptions import ModelConnectionError
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
-from langchain_core.messages import AIMessage, BaseMessage
-from langchain_core.outputs import ChatResult
+from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
+from langchain_core.messages.tool import tool_call_chunk
+from langchain_core.outputs import ChatGenerationChunk, ChatResult
 from pydantic import Field
 
 from retail_agent.domain.policy import Brands
@@ -111,6 +115,27 @@ class ScriptedModel(GenericFakeChatModel):
         self.seen.append("\n".join(str(message.content) for message in messages))
         return super()._generate(messages, *args, **kwargs)
 
+    def _stream(
+        self, messages: list[BaseMessage], *args: Any, **kwargs: Any
+    ) -> Iterator[ChatGenerationChunk]:
+        """Stream the scripted message word by word, its tool calls with the last word."""
+        message = self._generate(messages, *args, **kwargs).generations[0].message
+        assert isinstance(message, AIMessage)
+        message_id = message.id or f"scripted-{uuid4()}"
+        words = re.split(r"(\s)", message.text) or [""]
+        calls = [
+            tool_call_chunk(
+                name=call["name"], args=json.dumps(call["args"]), id=call["id"], index=i
+            )
+            for i, call in enumerate(message.tool_calls)
+        ]
+        for number, word in enumerate(words, start=1):
+            last = number == len(words)
+            chunk = AIMessageChunk(
+                content=word, id=message_id, tool_call_chunks=calls if last else []
+            )
+            yield ChatGenerationChunk(message=chunk)
+
 
 class BrokenModel(ScriptedModel):
     def __init__(self) -> None:
@@ -146,6 +171,8 @@ class FakeTerminal:
         self._messages = iter(messages)
         self._confirm = confirm
         self.shown: list[str] = []
+        self.drafts: list[str] = []
+        self.closed = False
 
     def read(self) -> str | None:
         return next(self._messages, None)
@@ -153,8 +180,14 @@ class FakeTerminal:
     def show(self, text: str) -> None:
         self.shown.append(text)
 
+    def show_draft(self, markdown: str) -> None:
+        self.drafts.append(markdown)
+
     def show_reply(self, markdown: str) -> None:
         self.shown.append(markdown)
+
+    def close(self) -> None:
+        self.closed = True
 
     def confirm(self, question: str) -> bool:
         self.shown.append(question)

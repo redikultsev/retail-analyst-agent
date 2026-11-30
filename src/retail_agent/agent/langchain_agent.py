@@ -2,7 +2,7 @@
 # pyright: reportUnknownMemberType=false, reportUnknownVariableType=false
 # pyright: reportUnknownArgumentType=false
 import asyncio
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 from uuid import uuid4
 
@@ -23,11 +23,11 @@ from langchain_core.exceptions import (
     ModelTimeoutError,
 )
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, AIMessageChunk
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool
 from langgraph.checkpoint.memory import InMemorySaver
-from langgraph.types import Command
+from langgraph.types import Command, Interrupt
 
 from retail_agent.agent.report_tools import unavailable_reports
 from retail_agent.domain.report import DeletionRequest, ReportSummary
@@ -47,6 +47,9 @@ FALLBACK_ON = (
     ModelNotFoundError,
     TransportError,
 )
+
+
+type OnDraft = Callable[[str], None]
 
 
 class LangChainAgent:
@@ -84,27 +87,48 @@ class LangChainAgent:
         self._thread = self._new_thread()
         self._waiting: DeletionRequest | None = None
 
-    async def reply(self, message: str) -> str | DeletionRequest:
+    async def reply(self, message: str, on_draft: OnDraft | None = None) -> str | DeletionRequest:
         if self._waiting:
             # The last deletion request was never answered, so that turn is unfinished.
             self._forget()
-        return await self._run({"messages": [{"role": "user", "content": message}]})
+        return await self._run({"messages": [{"role": "user", "content": message}]}, on_draft)
 
-    async def resume(self, agreed: bool) -> str:
+    async def resume(self, agreed: bool, on_draft: OnDraft | None = None) -> str:
         """Continue after a deletion request with the person's answer."""
         if self._waiting is None:
             raise RuntimeError("no deletion request is waiting for an answer")
+
         approved = [report.id for report in self._waiting.reports] if agreed else []
-        outcome = await self._run(Command(resume=approved))
+        outcome = await self._run(Command(resume=approved), on_draft)
         if isinstance(outcome, DeletionRequest):
             self._forget()
             raise RuntimeError("the model asked to delete reports twice for one question")
+
         return outcome
 
-    async def _run(self, step: dict[str, Any] | Command[Any]) -> str | DeletionRequest:
+    async def _run(
+        self, step: dict[str, Any] | Command[Any], on_draft: OnDraft | None
+    ) -> str | DeletionRequest:
+        draft = ""
+        answer: AIMessage | None = None
+        pauses: list[Interrupt] = []
         try:
             async with asyncio.timeout(self._timeout_s):
-                state = await self._graph.ainvoke(step, self._thread)
+                async for part in self._graph.astream(
+                    step, self._thread, stream_mode=["messages", "updates"], version="v2"
+                ):
+                    if part["type"] == "messages":
+                        token, _ = part["data"]
+                        if isinstance(token, AIMessageChunk) and token.text and on_draft:
+                            draft += token.text
+                            on_draft(draft)
+                        continue
+
+                    for source, update in part["data"].items():
+                        if source == "__interrupt__":
+                            pauses.extend(update)
+                        elif source == "model":
+                            answer = update["messages"][-1]
         except ModelCallLimitExceededError:
             # The turn stopped between steps; closing it with a reply keeps the conversation.
             await self._graph.aupdate_state(self._thread, {"messages": [AIMessage(LIMIT_REPLY)]})
@@ -115,13 +139,13 @@ class LangChainAgent:
             self._forget()
             raise
 
-        if pauses := state.get("__interrupt__"):
+        if pauses:
             reports = tuple(ReportSummary(**report) for report in pauses[0].value)
             self._waiting = DeletionRequest(reports)
             return self._waiting
 
         self._waiting = None
-        text = str(state["messages"][-1].text)
+        text = str(answer.text) if answer else ""
         if not text.strip():
             self._forget()
             raise RuntimeError("the model returned an empty answer")

@@ -42,6 +42,15 @@ async def test_reply_is_the_models_final_text() -> None:
     assert await agent(model).reply("what sells best?") == "Jeans sell best."
 
 
+async def test_the_answer_is_passed_on_as_it_grows() -> None:
+    drafts: list[str] = []
+
+    await agent(ScriptedModel([AIMessage("Jeans sell best.")])).reply("what sells?", drafts.append)
+
+    assert drafts[0] == "Jeans"
+    assert drafts[-1] == "Jeans sell best."
+
+
 async def test_the_models_sql_runs_under_the_users_brands() -> None:
     executor = FakeExecutor()
     model = ScriptedModel([sql_call("SELECT name FROM products"), AIMessage("done")])

@@ -7,15 +7,16 @@ from retail_agent.app.chat import (
     TRACING_OFF,
     UNFINISHED_REPLY,
     Chat,
+    OnDraft,
 )
 from retail_agent.domain.report import DeletionRequest, ReportSummary
 
 
 class EchoAgent:
-    async def reply(self, message: str) -> str | DeletionRequest:
+    async def reply(self, message: str, on_draft: OnDraft) -> str | DeletionRequest:
         return f"echo: {message}"
 
-    async def resume(self, agreed: bool) -> str:
+    async def resume(self, agreed: bool, on_draft: OnDraft) -> str:
         raise AssertionError("nothing was requested")
 
 
@@ -23,7 +24,7 @@ class FailsOnceAgent(EchoAgent):
     def __init__(self) -> None:
         self._failed = False
 
-    async def reply(self, message: str) -> str | DeletionRequest:
+    async def reply(self, message: str, on_draft: OnDraft) -> str | DeletionRequest:
         if not self._failed:
             self._failed = True
             raise ConnectionError("the model is down")
@@ -42,10 +43,10 @@ class AsksToDelete:
         )
         self._fails_after = fails_after
 
-    async def reply(self, message: str) -> str | DeletionRequest:
+    async def reply(self, message: str, on_draft: OnDraft) -> str | DeletionRequest:
         return self._request
 
-    async def resume(self, agreed: bool) -> str:
+    async def resume(self, agreed: bool, on_draft: OnDraft) -> str:
         if self._fails_after:
             raise ConnectionError("the model is down")
         return f"agreed: {agreed}"
@@ -184,12 +185,21 @@ async def test_title_is_shown_as_one_clean_line():
     assert "Diesel[2J Delete nothing? [y/N]" in first_line
 
 
-async def test_personal_data_in_a_reply_does_not_reach_the_screen():
-    terminal = FakeTerminal(["my email is anna@example.com"])
+class DraftingAgent(EchoAgent):
+    async def reply(self, message: str, on_draft: OnDraft) -> str | DeletionRequest:
+        on_draft("echo:")
+        on_draft(f"echo: {message}")
+        return f"echo: {message}"
 
-    await Chat(EchoAgent(), terminal, BEN, FakeTracer(), deletion_max_shown=20).run()
 
-    assert terminal.shown[1] == "echo: my email is [email hidden]"
+async def test_the_answer_is_shown_while_it_is_written_then_in_full():
+    terminal = FakeTerminal(["hello"])
+
+    await Chat(DraftingAgent(), terminal, BEN, FakeTracer(), deletion_max_shown=20).run()
+
+    assert terminal.drafts == ["echo:", "echo: hello"]
+    assert terminal.shown[-1] == "echo: hello"
+    assert terminal.closed
 
 
 async def test_every_question_is_traced_with_how_it_ended():
@@ -223,7 +233,7 @@ async def test_the_chat_says_when_tracing_is_off():
 
 
 class TimesOutAgent(EchoAgent):
-    async def reply(self, message: str) -> str | DeletionRequest:
+    async def reply(self, message: str, on_draft: OnDraft) -> str | DeletionRequest:
         raise TimeoutError
 
 
