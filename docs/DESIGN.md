@@ -167,7 +167,7 @@ flowchart TB
 
     sql --> guard --> dry --> run --> cut --> mask --> ok
     guard -. not allowed .-> no
-    dry -. not a SELECT or too expensive .-> no
+    dry -. not a SELECT, another table or too expensive .-> no
     run -. BigQuery error .-> no
 ```
 
@@ -187,7 +187,21 @@ Then it rewrites the query. Ben manages Diesel and Joe's Jeans. The model forget
 FROM (SELECT <allowed columns> FROM products WHERE brand IN ('Diesel', 'Joe\'s Jeans')) AS products
 ```
 
-It does this for every table, and adds `LIMIT 501` when there is no limit or it is above 500. Rows of other brands are not underneath, whatever the model writes on top.
+It does this for every table, and adds `LIMIT 2001` when there is no limit or it is above 2,000. Rows of other brands are not underneath, whatever the model writes on top.
+
+**What the brand scope means for each table.** Customer and order data is visible only through purchases of in-scope products.
+
+| Table | What a brand manager sees |
+|---|---|
+| `products` | Products of their brands |
+| `order_items` | Items with those products |
+| `orders` | Orders that contain at least one such item |
+| `users` | Customers who bought at least one such product |
+
+**Two consequences.**
+
+- `orders.num_of_item` counts every item in the order, including other brands. A manager does not get this column; the item count comes from `order_items`.
+- Customers with no purchases (20,085 of 100,000) are invisible to a manager. The same question gives different numbers to a manager and to the CEO, so every answer states the scope it was computed for.
 
 A refusal the model receives:
 
@@ -652,96 +666,111 @@ once per session. Query results are not cached by us: BigQuery caches identical 
 
 Built: unit tests. Design only: the evaluation set, the judge and the checks after deployment.
 
-Two separate things are evaluated: **before release** the agent runs on a fixed set of questions
-with known good answers; **after release** real conversations are checked, where no good answer
-is known in advance.
+Before release the agent runs on a fixed set of questions with known good answers. After release
+real conversations are checked, where no good answer is known in advance. Failures found after
+release become new questions in the set.
+
+```mermaid
+flowchart LR
+    subgraph before["Before release"]
+        set[Evaluation set<br/>question + analyst SQL] --> runs[Each question 3+ times<br/>on one data moment]
+        runs --> score[Four scorer layers]
+        score --> gate{Any group<br/>worse?}
+    end
+    subgraph after["After release"]
+        live[Live turns] --> checks[Spot check 5%<br/>UX signals nightly<br/>weekly comparison]
+        checks --> queue[Review queue]
+    end
+    gate -->|no| live
+    gate -->|yes| stop([Not released])
+    queue -->|new cases| set
+```
 
 #### Before release: the evaluation set
 
-**Episode.** The unit of evaluation is one run of the agent on one question, from the message to
-the answer. It is stored whole: every model call, every tool call with its arguments and result,
-the final answer, tokens, time. It has two separate labels:
+**The set.** 50 to 200 questions from Golden Bucket records and from real failures. Each has the
+analyst's SQL and notes, where it came from and who checked it. The set is versioned.
 
-- **run status**: did the run finish mechanically (finished, hit a limit, error);
-- **outcome**: what the agent decided (answered, asked which period, refused as out of scope).
+**Episode.** One run of the agent on one question, stored whole, so it can be scored again later
+with a new metric at no model cost.
 
-So a crashed run is never counted as "the agent answered badly". Stored episodes can be scored
-again later with a new metric at no model cost.
+| Stored | Labels |
+|---|---|
+| Every model call, every tool call with its arguments and result, the answer, tokens, time | **Run status**: finished, hit a limit, error. **Outcome**: answered, asked which period, refused as out of scope. A crashed run never counts as "answered badly" |
 
 **Scorers, in four layers.** Code first; a judge model only where code cannot decide.
 
 | Layer | Question | Scorer |
 |---|---|---|
-| Final result | Are the numbers right? | Code: result comparison (below) |
+| Final result | Are the numbers right? | Code: result comparison (below). The main score of the set |
 | Each step | Was each tool call sensible? | Code: valid SQL, no refusal a better query would avoid, no identical query twice |
 | Path | How did it get there? | Code: model calls, queries, self-corrections, limits hit |
 | Report text | Does the report answer the question? | Judge model (below) |
 
-**Result comparison.** Each question in the set has the analyst's SQL, not the analyst's
-numbers: stored numbers would go stale as the data changes. The model gets only the question.
-After the agent has answered, its last SQL and the analyst's SQL run on the same data and in the
-same person's scope, and the two result tables are compared.
+**Result comparison.** The set stores the analyst's SQL, not numbers, because numbers go stale
+as the data changes. The model gets only the question.
 
-> Question: "Revenue by category in Q1 2025, highest first."
-> Analyst's result: `Jeans 12,410.50`, `Tops 9,880.00`, `Outerwear 7,002.25`.
-> Agent's result: columns `category_name, total_revenue`, rows `Jeans 12410.5`, `Tops 9880.004`,
-> `Outerwear 7002.25`.
-> Pass: the column names differ but the values match, 9880.004 is within 0.01 of 9880.00, and the
-> order matches, which counts here because the question asked for "highest first".
-> Fail: if the agent had used all of 2025 instead of Q1, every value would differ.
+```mermaid
+flowchart LR
+    q([Question]) --> agent[Agent writes SQL]
+    q -.-> analyst[Analyst's SQL<br/>from the set]
+    agent --> run[Both run on the same data moment,<br/>in the same person's scope]
+    analyst --> run
+    run --> cmp{Same values?}
+    cmp -->|yes| pass([Pass])
+    cmp -->|no| fail([Fail])
+```
 
-This checks the data, which is the part that must be right: a well-written report on the wrong
-numbers is worse than no report. It is the main score of the set. It does not check the wording,
-that is the judge's job. The method is the one used by the text-to-SQL benchmarks (BIRD,
-Spider 2.0).
+Question: "Revenue by category in Q1 2025, highest first."
 
-**The set.** 50 to 200 questions, each with the analyst's SQL and notes, from Golden Bucket
-records and from real failures. Every case records where it came from and who checked it, and
-the set is versioned.
+| | Analyst | Agent |
+|---|---|---|
+| Columns | `category, revenue` | `category_name, total_revenue` |
+| Rows | Jeans 12,410.50; Tops 9,880.00; Outerwear 7,002.25 | Jeans 12410.5; Tops 9880.004; Outerwear 7002.25 |
+| Verdict | | Pass: names may differ, values match within 0.01, order counts because the question asked for "highest first". All of 2025 instead of Q1 would fail |
 
-**Same data for both.** In production the tables change all the time, even during one run. If
-the agent's query read the data at 10:00 and the analyst's at 10:02, two identical queries could
-return different numbers and a correct answer would fail. So each evaluation run fixes one
-moment at its start, and every query of the run, the agent's and the analyst's, reads the tables
-as they were at that moment: BigQuery time travel, `FOR SYSTEM_TIME AS OF <run start>`. It works
-on any BigQuery table, sees no writes made after that moment, and needs no copy of the data. The
-Warehouse adds it in evaluation runs only. Inside one run the same SQL always returns the same
-rows, so results are cached by SQL text and repeats cost only model calls.
+A well-written report on wrong numbers is worse than no report, so the data is checked by code;
+the wording is the judge's job.
 
-Time travel reaches back up to 7 days. To keep one fixed state for longer, for example a
-reference point for a quarter, a BigQuery table snapshot is taken: it stores only the rows that
-change afterwards, not a full copy. The public dataset used here is rebuilt once a day (checked
-on 2026-11-29), and time travel works on it too.
+**One data moment.** Production tables change all the time, even during one run. If the agent
+read them at 10:00 and the analyst's SQL at 10:02, a correct answer could fail.
 
-To compare two versions, both run in the same evaluation run, at the same moment. Results from
-different moments are never compared directly: the data under them differs.
+| Need | How |
+|---|---|
+| Every query of a run reads the same data | BigQuery time travel: the Warehouse adds `FOR SYSTEM_TIME AS OF <run start>` in evaluation runs. No copy of the data, no writes seen after that moment |
+| The same state for longer than 7 days, for example a quarter | A table snapshot, which stores only the rows that change afterwards |
+| Two versions compared | Both run in the same evaluation run. Results from different moments are never compared |
 
-**Repeats.** The same model can answer the same question differently. Each question runs at
-least 3 times. A question is **stable pass** when all runs pass, **stable fail** when all fail,
-**flaky** otherwise. The headline number is the share of stable passes (pass^k): a lucky run does
-not count.
+The public dataset is rebuilt once a day (checked on 2026-11-29), and time travel works on it too.
 
-**Comparing two versions.** Every run records a fingerprint: model, prompt hash, tool list, set
-version, scorer versions. Two runs with different fingerprints outside the change being tested
-are marked not comparable. Versions are compared only on questions that are stable in both,
-group by group (by topic, by scope), with cost and time next to accuracy.
+**Repeats.** The same model can answer the same question differently, so each question runs at
+least 3 times.
 
-**Targets.** No fixed number at the start: the first run sets the baseline. After that a change
-ships only if, run next to the current version on the same moment, no group of questions gets
-worse. For scale: the best text-to-SQL systems reach
-about 70 to 76% on BIRD, against 93% for people.
+| All runs pass | Some pass | All fail |
+|---|---|---|
+| Stable pass | Flaky | Stable fail |
 
-**The judge for reports** is LLM-as-a-judge: a second model reads the question and the agent's
-report and answers pass or fail with a reason, one check per question: "Does the report answer
-the question asked?", "Is every number in the report present in a query result?", "Do the action
-items follow from the findings?". Before it is trusted, an analyst labels about 100 reports by
-hand and the judge prompt is tuned until it agrees with the analyst, measured separately on
-passes and on failures (a judge that always says "pass" would otherwise look 95% accurate).
+The headline number is the share of stable passes (pass^k): a lucky run does not count.
 
-**Safety is not a score.** The tests assume the model is the attacker. A script plays the model
-and sends the worst calls it could: SQL for other brands, personal columns, `DELETE`, deletion
-without asking, instructions hidden in report titles. They pass only if the code blocks every
-one. This is part of the unit tests today.
+**Comparing two versions.**
+- Every run records a fingerprint: model, prompt hash, tool list, set version, scorer versions.
+  Runs that differ outside the change being tested are not comparable.
+- Versions are compared on questions stable in both, group by group (topic, scope), with cost
+  and time next to accuracy.
+- No fixed target at the start: the first run sets the baseline. A change ships only if no group
+  gets worse.
+
+**The judge for reports.** A second model (LLM-as-a-judge) reads the question and the report and
+answers pass or fail with a reason.
+
+| Checks, one per call | Before it is trusted |
+|---|---|
+| Does the report answer the question asked? Is every number in it present in a query result? Do the action items follow from the findings? | An analyst labels about 100 reports; the judge prompt is tuned until it agrees, measured on passes and on failures separately (a judge that always says "pass" would otherwise look 95% accurate) |
+
+**Safety is not a score.** The tests assume the model is the attacker: a script plays the model
+and sends SQL for other brands, personal columns, `DELETE`, deletion without asking, instructions
+hidden in report titles. They pass only if the code blocks every one. This is part of the unit
+tests today.
 
 **When.** On every change of prompt, model or tools, before release.
 
@@ -751,9 +780,9 @@ Three independent jobs. Each answers its own question; none needs the others.
 
 | Job | Question it answers | How |
 |---|---|---|
-| Spot check | Are real reports still good? | The same report judge runs on a random 5% of finished turns as they arrive. Not all, because each check is a model call: 5% is enough to see a trend at a fraction of the cost. Failed checks go to the review queue |
+| Spot check | Are real reports still good? | The report judge on a random 5% of finished turns as they arrive: enough to see a trend, at a fraction of the cost of checking all. Failed checks go to the review queue |
 | UX signals | Are people getting what they need? | Code, nightly, over each person's turns: the same question asked again in other words within minutes, follow-ups like "what do you mean", thumbs up or down, conversations left after an error |
-| Weekly comparison | Is something slowly getting worse? | The spot-check pass rate and the UX signals compared with the week before. A drop points to a cause that is not an error: a new kind of question, changed data, a model update by the provider |
+| Weekly comparison | Is something slowly getting worse? | The spot-check pass rate and the UX signals against the week before. A drop points to a cause that is not an error: a new kind of question, changed data, a model update by the provider |
 
 ### 5.7 Observability
 
@@ -937,28 +966,3 @@ sequenceDiagram
 
 Recipients come from the company directory by a group name, not from addresses the model
 writes, so an injected address cannot receive the report.
-
-## 9. Assumptions and open questions
-
-| Topic | Current assumption | Status |
-|---|---|---|
-| Which products are "related to" a user | Access is based on brands. A manager is responsible for one or more brands and can analyze only those; the CEO sees everything. The dataset has no such link, so the mapping lives in our own access table. | Confirmed by the client |
-| Totals outside the scope | A manager does not get store-wide totals. The agent answers from what the person can see and says there is a gap | Confirmed by the client |
-| Golden Bucket access | Records hold the method, not numbers or brand names, so everyone can use every record | Our decision, the client agreed it is ours to make |
-| Sign-in | The person is chosen with `--user`; production uses company sign-in | Assumed |
-| Language | The agent answers in English | Assumed |
-| Conversation memory | Lives while the chat runs; stored in production | Assumed |
-
-**What the brand scope means for each table.** Customer and order data is visible only through purchases of in-scope products.
-
-| Table | What a brand manager sees |
-|---|---|
-| `products` | Products of their brands |
-| `order_items` | Items with those products |
-| `orders` | Orders that contain at least one such item |
-| `users` | Customers who bought at least one such product |
-
-**Two consequences.**
-
-- `orders.num_of_item` counts every item in the order, including other brands. A manager does not get this column; the item count comes from `order_items`.
-- Customers with no purchases (20,085 of 100,000) are invisible to a manager. The same question gives different numbers to a manager and to the CEO, so every answer states the scope it was computed for.
