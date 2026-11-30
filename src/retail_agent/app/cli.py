@@ -1,10 +1,12 @@
 import asyncio
 import logging
+import signal
 from typing import Annotated, NoReturn
 
 import typer
 
 from retail_agent.adapters.profile_repository import ProfileError
+from retail_agent.app.chat import Chat
 from retail_agent.app.sql_report import print_outcome
 from retail_agent.config import ConfigError, Settings, load_settings
 from retail_agent.di import build_chat, build_console, build_profile_repository, build_warehouse
@@ -14,16 +16,15 @@ from retail_agent.domain.report import ReportsUnavailable
 from retail_agent.query.startup_check import WarehouseNotReady, missing_brands
 from retail_agent.query.warehouse import Refused, Warehouse
 
-app = typer.Typer(no_args_is_help=True, add_completion=False)
+app = typer.Typer(
+    help="Chat agent that answers retail analysis questions with safe BigQuery SQL.",
+    no_args_is_help=True,
+    add_completion=False,
+)
 User = Annotated[str, typer.Option("--user", help="Who is asking. See 'retail-agent users'.")]
 LOG_FILE = "retail_agent.log"
 SETUP_HINT = "Check GOOGLE_CLOUD_PROJECT and your Google credentials."
 Query = Annotated[str, typer.Argument(help="SQL to run under the rules of that user.")]
-
-
-@app.callback()
-def main() -> None:
-    """Chat agent that answers retail analysis questions with safe BigQuery SQL."""
 
 
 @app.command()
@@ -43,7 +44,7 @@ def chat(user: User) -> None:
     except ReportsUnavailable as error:
         _fail(str(error))
 
-    asyncio.run(session.run())
+    asyncio.run(_in_the_terminal(session))
 
 
 @app.command()
@@ -81,6 +82,13 @@ def _profile(settings: Settings, user: str) -> Profile:
         return build_profile_repository(settings).get(user)
     except ProfileError as error:
         _fail(str(error))
+
+
+async def _in_the_terminal(session: Chat) -> None:
+    # asyncio.run turns Ctrl+C into a cancel that a waiting input() never sees, so the prompt
+    # would ignore it. Python's usual handler makes Ctrl+C end the chat at once, anywhere.
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+    await session.run()
 
 
 def _log_to_file(settings: Settings) -> None:

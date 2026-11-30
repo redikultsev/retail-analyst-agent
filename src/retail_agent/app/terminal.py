@@ -5,6 +5,8 @@ from rich.live import Live
 from rich.markdown import Markdown
 from rich.text import Text
 
+from retail_agent.query.sanitize import strip_invisible
+
 PROMPT = "[bold cyan]>[/] "
 EXIT_WORDS = frozenset({"exit", "quit"})
 YES_WORDS = frozenset({"y", "yes"})
@@ -33,15 +35,15 @@ class RichTerminal:
         if self._draft is None:
             self._draft = Live(console=self._console)
             self._draft.start()
-        self._draft.update(Markdown(markdown))
+        self._draft.update(_answer(markdown))
 
     def show_reply(self, markdown: str) -> None:
         if self._draft is None:
-            self._console.print(Markdown(markdown))
+            self._console.print(_answer(markdown))
             return
 
         # The finished answer becomes the last frame, which stays on the screen in full.
-        self._draft.update(Markdown(markdown))
+        self._draft.update(_answer(markdown))
         self._stop_draft()
 
     def confirm(self, question: str) -> bool:
@@ -65,6 +67,11 @@ class RichTerminal:
             with suppress(KeyboardInterrupt):
                 self._console.print()
             return None
+
+
+def _answer(markdown: str) -> Markdown:
+    # Rich passes escape sequences through, and the model's text may carry some from the data.
+    return Markdown(strip_invisible(markdown))
 
 
 def print_plain(console: Console, text: str, *, soft_wrap: bool = False) -> None:

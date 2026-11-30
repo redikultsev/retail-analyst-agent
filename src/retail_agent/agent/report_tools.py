@@ -32,7 +32,7 @@ def report_tools(
         return reports.find(owner, mentioning=mentioning, conversation_id=in_conversation, ids=ids)
 
     @tool(SAVE_REPORT)
-    def save_report(title: str, body: str) -> str:
+    def save_report(title: str, body: str) -> dict[str, object]:
         """Save a report to the library of the person you are talking to.
 
         The body is Markdown. Call this only when the person asks to save or create a report.
@@ -42,16 +42,18 @@ def report_tools(
                 f"{limits.max_title_chars} characters for the title, "
                 f"{limits.max_body_chars} for the body"
             )
-            return _json({"status": "too_long", "message": f"Shorten the report: {allowed}."})
+            return {"status": "too_long", "message": f"Shorten the report: {allowed}."}
 
         mask = PiiMask()
         saved = reports.add(owner, conversation_id, mask.hide(title), mask.hide(body))
         mask.log("report")
 
-        return _json({"saved": {"id": saved.id, "title": saved.title}})
+        return {"saved": {"id": saved.id, "title": saved.title}}
 
     @tool
-    def find_reports(mentioning: str | None = None, this_conversation: bool = False) -> str:
+    def find_reports(
+        mentioning: str | None = None, this_conversation: bool = False
+    ) -> dict[str, object]:
         """List the saved reports of the person you are talking to.
 
         mentioning keeps the reports whose title or text contains that text.
@@ -60,7 +62,7 @@ def report_tools(
         """
         found = find(mentioning, this_conversation)
         listed = [asdict(_summary(report)) for report in found[: limits.max_listed]]
-        return _json({"reports": listed, "total": len(found)})
+        return {"reports": listed, "total": len(found)}
 
     @tool(DELETE_REPORTS)
     def delete_reports(
@@ -68,7 +70,7 @@ def report_tools(
         mentioning: str | None = None,
         this_conversation: bool = False,
         all_reports: bool = False,
-    ) -> str:
+    ) -> dict[str, object]:
         """Delete saved reports of the person you are talking to, after the person agrees.
 
         Say which reports with the same filters as find_reports (mentioning, this_conversation),
@@ -76,11 +78,11 @@ def report_tools(
         so there is no need to list the ids first. The person sees the reports and decides.
         """
         if not (ids or mentioning or this_conversation or all_reports):
-            return _json({"status": "no_selection", "message": "Say which reports to delete."})
+            return {"status": "no_selection", "message": "Say which reports to delete."}
 
         found = find(mentioning, this_conversation, ids)
         if not found:
-            return _json({"status": "not_found", "message": "No such reports."})
+            return {"status": "not_found", "message": "No such reports."}
 
         approved: list[int] = interrupt([asdict(_summary(report)) for report in found])
 
@@ -96,8 +98,8 @@ def report_tools(
         )
 
         if not approved:
-            return _json({"status": "cancelled_by_person"})
-        return _json({"status": "deleted", "deleted": deleted})
+            return {"status": "cancelled_by_person"}
+        return {"status": "deleted", "deleted": deleted}
 
     return [save_report, find_reports, delete_reports]
 
@@ -108,18 +110,15 @@ def unavailable_reports(error: Exception, request: object) -> str | None:
         return None
 
     logger.exception("the report library failed", exc_info=error)
-    return _json(
+    return json.dumps(
         {
             "status": "unavailable",
             "message": "Saved reports cannot be reached right now. "
             "Tell the person and do not retry.",
-        }
+        },
+        ensure_ascii=False,
     )
 
 
 def _summary(report: Report) -> ReportSummary:
     return ReportSummary(report.id, report.title, report.created_at.date().isoformat())
-
-
-def _json(result: dict[str, object]) -> str:
-    return json.dumps(result, ensure_ascii=False)

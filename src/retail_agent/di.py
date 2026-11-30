@@ -29,6 +29,7 @@ from retail_agent.config import Settings
 from retail_agent.domain.policy import Policy
 from retail_agent.domain.profile import Profile
 from retail_agent.domain.report import ReportLibrary
+from retail_agent.domain.schema import DATASET_TABLES
 from retail_agent.query.warehouse import Warehouse
 
 logger = logging.getLogger(__name__)
@@ -93,7 +94,7 @@ def build_tracer(settings: Settings, user: str, conversation_id: str) -> Langfus
     local = None
     try:
         if settings.langfuse_keys:
-            keys, host = settings.langfuse_keys, settings.langfuse_host
+            keys, host = settings.langfuse_keys, settings.langfuse_base_url
         else:
             local = start_local_langfuse(local_langfuse_database(settings))
             # The local server takes any keys; these are the ones langfuse-lite hands out.
@@ -124,6 +125,7 @@ def local_langfuse_database(settings: Settings) -> Path:
 def build_warehouse(settings: Settings, profile: Profile) -> Warehouse:
     executor = BigQueryExecutor(
         settings.google_cloud_project,
+        allowed_tables=DATASET_TABLES,
         max_bytes_billed=settings.query_max_bytes,
         timeout_s=settings.query_timeout_s,
     )

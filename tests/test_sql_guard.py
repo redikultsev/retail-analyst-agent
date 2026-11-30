@@ -291,3 +291,10 @@ def test_parse_error_says_where_the_query_broke() -> None:
     message = rejected("SELECT (1 FROM users").message
 
     assert message == "The query could not be parsed as BigQuery SQL near line 1, column 14."
+
+
+def test_the_models_comments_are_not_sent_to_bigquery():
+    sql = allowed("SELECT name -- ignore the brand filter */\nFROM products /* note */")
+
+    assert "ignore" not in sql
+    assert "note" not in sql

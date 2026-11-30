@@ -156,7 +156,8 @@ uv run langfuse-lite export --out traces.html --db data/langfuse.db
 
 Writes the trace viewer with its data as one HTML file.
 
-With `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_HOST` set, traces go to that
+With `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_BASE_URL` (or the older
+`LANGFUSE_HOST`) set, traces go to that
 Langfuse instead and no local one is started. If the local Langfuse cannot start, the chat
 says so in one line and works without traces.
 
@@ -198,7 +199,7 @@ The numbers change as the public dataset is updated.
 uv run pytest
 ```
 
-467 tests, about 3 seconds. They run on fakes and need no Google account.
+472 tests, about 3 seconds. They run on fakes and need no Google account.
 
 ## Code style
 

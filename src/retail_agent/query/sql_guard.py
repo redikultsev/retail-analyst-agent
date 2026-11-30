@@ -72,7 +72,8 @@ def check(sql: str, policy: Policy) -> AllowedQuery | Rejected:
         _drop_dataset_path_from_columns(query)
         _require_no_other_tables(query)
         _apply_row_limit(query, policy.row_limit)
-        return AllowedQuery(query.sql(dialect=DIALECT))
+        # BigQuery runs the checked tree and nothing else, so the model's comments are left out.
+        return AllowedQuery(query.sql(dialect=DIALECT, comments=False))
     except _Reject as reject:
         return reject.verdict
     except Exception:

@@ -17,8 +17,16 @@ SERVER_STOP_MARGIN_S = 5.0
 
 
 class BigQueryExecutor:
-    def __init__(self, project: str, *, max_bytes_billed: int, timeout_s: float) -> None:
+    def __init__(
+        self,
+        project: str,
+        *,
+        allowed_tables: frozenset[str],
+        max_bytes_billed: int,
+        timeout_s: float,
+    ) -> None:
         self._project = project
+        self._allowed_tables = allowed_tables
         self._max_bytes_billed = max_bytes_billed
         self._timeout_s = timeout_s
         # Without this limit the client keeps retrying a lost connection for ten minutes.
@@ -47,9 +55,12 @@ class BigQueryExecutor:
                 job_retry=None,
             )
 
-        # A second read-only check that does not depend on our own SQL parser.
+        # Second checks that do not depend on our own SQL parser: BigQuery says what the query
+        # is and which tables it reads.
         if job.statement_type != "SELECT":
             raise QueryRejected("Only SELECT statements can run.")
+        if not {str(table) for table in job.referenced_tables} <= self._allowed_tables:
+            raise QueryRejected("The query reads a table that is not available.")
         if job.total_bytes_processed is None:
             raise RuntimeError("BigQuery returned no estimate for the dry run")
 

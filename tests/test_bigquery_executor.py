@@ -7,6 +7,7 @@ from google.api_core import exceptions as api
 from google.auth import exceptions as auth
 
 from retail_agent.adapters.bigquery_executor import BigQueryExecutor
+from retail_agent.domain.schema import DATASET_TABLES
 from retail_agent.query.query_executor import Fetched, QueryRejected, QueryTooExpensive
 from retail_agent.query.sql_guard import AllowedQuery
 
@@ -21,7 +22,12 @@ def api_error(cls: type[api.GoogleAPICallError], reason: str) -> api.GoogleAPICa
 
 
 def new_executor() -> BigQueryExecutor:
-    return BigQueryExecutor("acme-project", max_bytes_billed=1_000_000, timeout_s=TIMEOUT_S)
+    return BigQueryExecutor(
+        "acme-project",
+        allowed_tables=DATASET_TABLES,
+        max_bytes_billed=1_000_000,
+        timeout_s=TIMEOUT_S,
+    )
 
 
 @pytest.fixture
@@ -193,3 +199,10 @@ async def test_client_is_created_once(monkeypatch: pytest.MonkeyPatch) -> None:
     await executor.fetch(QUERY, max_rows=3)
 
     assert created == ["acme-project"]
+
+
+async def test_a_query_that_reads_another_table_is_refused_before_it_runs(connect: Connect) -> None:
+    client = StubClient(tables=("bigquery-public-data.other_dataset.customers",))
+
+    with pytest.raises(QueryRejected, match="table that is not available"):
+        await connect(client).estimate_bytes(QUERY)

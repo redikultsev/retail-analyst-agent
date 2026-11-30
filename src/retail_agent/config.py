@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from pydantic import Field, PositiveInt, SecretStr, ValidationError
+from pydantic import AliasChoices, Field, PositiveInt, SecretStr, ValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -22,7 +22,10 @@ class Settings(BaseSettings):
     google_api_key: SecretStr
     langfuse_public_key: str | None = None
     langfuse_secret_key: SecretStr | None = None
-    langfuse_host: str | None = None
+    # The SDK's current name first; LANGFUSE_HOST is its older one.
+    langfuse_base_url: str | None = Field(
+        default=None, validation_alias=AliasChoices("LANGFUSE_BASE_URL", "LANGFUSE_HOST")
+    )
     data_dir: Path = Path("data")
     query_max_bytes: PositiveInt = 10_000_000_000
     query_timeout_s: float = Field(default=120.0, ge=10, le=600)

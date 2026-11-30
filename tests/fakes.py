@@ -61,9 +61,12 @@ class StubRows:
 
 
 class StubJob:
-    def __init__(self, total_bytes_processed: int | None, statement_type: str) -> None:
+    def __init__(
+        self, total_bytes_processed: int | None, statement_type: str, tables: list[str]
+    ) -> None:
         self.total_bytes_processed = total_bytes_processed
         self.statement_type = statement_type
+        self.referenced_tables = tables
 
 
 class StubClient:
@@ -75,18 +78,20 @@ class StubClient:
         error: Exception | None = None,
         estimate: int | None = 2_048,
         statement_type: str = "SELECT",
+        tables: tuple[str, ...] = ("bigquery-public-data.thelook_ecommerce.orders",),
     ) -> None:
         self._rows = rows or []
         self._error = error
         self._estimate = estimate
         self._statement_type = statement_type
+        self._tables = list(tables)
         self.sent: list[tuple[str, bool]] = []
         self.config: Any = None
         self.options: dict[str, Any] = {}
 
     def query(self, sql: str, job_config: Any, **options: Any) -> StubJob:
         self._record(sql, job_config, options)
-        return StubJob(self._estimate, self._statement_type)
+        return StubJob(self._estimate, self._statement_type, self._tables)
 
     def query_and_wait(self, sql: str, job_config: Any, **options: Any) -> StubRows:
         self._record(sql, job_config, options)

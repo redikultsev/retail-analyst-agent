@@ -176,7 +176,7 @@ def test_with_langfuse_keys_no_local_langfuse_is_started(tmp_path, monkeypatch) 
         tmp_path,
         langfuse_public_key="pk-test",
         langfuse_secret_key="sk-test",
-        langfuse_host="http://127.0.0.1:9",
+        LANGFUSE_BASE_URL="http://127.0.0.1:9",
     )
 
     tracer = build_tracer(settings, "ben", "talk-1")

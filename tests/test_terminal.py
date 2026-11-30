@@ -89,3 +89,13 @@ def test_a_draft_gives_way_to_the_finished_answer():
     terminal.show_reply("Revenue is up 5%.")
 
     assert screen.getvalue().count("Revenue is up 5%.") == 1
+
+
+def test_escape_sequences_in_an_answer_do_not_reach_the_screen():
+    screen = StringIO()
+    terminal = RichTerminal(Console(file=screen, force_terminal=True, width=40))
+
+    terminal.show_reply("Revenue \x1b]0;renamed\x07 is \x1b[2J up")
+
+    assert "\x1b]0" not in screen.getvalue()
+    assert "\x1b[2J" not in screen.getvalue()

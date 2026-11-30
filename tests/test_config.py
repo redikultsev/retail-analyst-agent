@@ -106,3 +106,10 @@ def test_timeout_must_be_between_10_and_600_seconds(required_env, monkeypatch, v
         load()
 
     assert raised.value.missing == ["QUERY_TIMEOUT_S"]
+
+
+@pytest.mark.parametrize("name", ["LANGFUSE_BASE_URL", "LANGFUSE_HOST"])
+def test_langfuse_address_is_read_under_both_names(required_env, monkeypatch, name):
+    monkeypatch.setenv(name, "https://langfuse.example.com")
+
+    assert load().langfuse_base_url == "https://langfuse.example.com"

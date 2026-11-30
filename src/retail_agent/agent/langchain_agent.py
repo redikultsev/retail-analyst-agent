@@ -110,25 +110,21 @@ class LangChainAgent:
         self, step: dict[str, Any] | Command[Any], on_draft: OnDraft | None
     ) -> str | DeletionRequest:
         draft = ""
-        answer: AIMessage | None = None
-        pauses: list[Interrupt] = []
+        state: dict[str, Any] = {}
+        pauses: tuple[Interrupt, ...] = ()
         try:
             async with asyncio.timeout(self._timeout_s):
                 async for part in self._graph.astream(
-                    step, self._thread, stream_mode=["messages", "updates"], version="v2"
+                    step, self._thread, stream_mode=["messages", "values"], version="v2"
                 ):
-                    if part["type"] == "messages":
-                        token, _ = part["data"]
-                        if isinstance(token, AIMessageChunk) and token.text and on_draft:
-                            draft += token.text
-                            on_draft(draft)
+                    if part["type"] == "values":
+                        state, pauses = part["data"], part["interrupts"]
                         continue
 
-                    for source, update in part["data"].items():
-                        if source == "__interrupt__":
-                            pauses.extend(update)
-                        elif source == "model":
-                            answer = update["messages"][-1]
+                    token, _ = part["data"]
+                    if isinstance(token, AIMessageChunk) and token.text and on_draft:
+                        draft += token.text
+                        on_draft(draft)
         except ModelCallLimitExceededError:
             # The turn stopped between steps; closing it with a reply keeps the conversation.
             await self._graph.aupdate_state(self._thread, {"messages": [AIMessage(LIMIT_REPLY)]})
@@ -145,7 +141,7 @@ class LangChainAgent:
             return self._waiting
 
         self._waiting = None
-        text = str(answer.text) if answer else ""
+        text = str(state["messages"][-1].text) if state.get("messages") else ""
         if not text.strip():
             self._forget()
             raise RuntimeError("the model returned an empty answer")

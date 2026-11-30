@@ -1,6 +1,4 @@
 import logging
-import signal
-import threading
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from typing import Protocol
@@ -106,7 +104,6 @@ class Chat:
         self._tracer = tracer
 
     async def run(self) -> None:
-        _ctrl_c_ends_the_chat()
         self._greet()
 
         try:
@@ -179,10 +176,3 @@ def _deletion_question(request: DeletionRequest, max_shown: int) -> str:
 
 def _title(report: ReportSummary) -> str:
     return one_line(strip_invisible(report.title))[:MAX_TITLE_CHARS]
-
-
-def _ctrl_c_ends_the_chat() -> None:
-    # asyncio.run turns Ctrl+C into a cancel that a waiting input() never sees, so the prompt
-    # would ignore it. Python's usual handler makes Ctrl+C end the chat at once, anywhere.
-    if threading.current_thread() is threading.main_thread():
-        signal.signal(signal.SIGINT, signal.default_int_handler)

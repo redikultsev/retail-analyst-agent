@@ -51,6 +51,8 @@ VISIBLE_COLUMNS: dict[str, tuple[str, ...]] = {
     ),
 }
 
+DATASET_TABLES = frozenset(f"{CATALOG}.{DATASET}.{table}" for table in VISIBLE_COLUMNS)
+
 PII_COLUMNS = frozenset(
     {
         "first_name",
